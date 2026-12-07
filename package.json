@@ -1,0 +1,21 @@
+{
+  "name": "terraforge",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "TerraForge — a realistic-looking voxel sandbox game (Minecraft-like mechanics, PBR graphics)",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node tests/logic.test.mjs && node tests/texture.test.mjs && node tests/shader.test.mjs"
+  },
+  "dependencies": {
+    "three": "^0.171.0"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "@shaderfrog/glsl-parser": "^7.0.1",
+    "vite": "^6.0.0"
+  }
+}

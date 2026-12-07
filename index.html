@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TerraForge — Realistic Voxel Sandbox</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- In-game HUD -->
+    <div id="hud" class="hidden">
+      <div id="crosshair"></div>
+      <div id="hotbar"></div>
+      <div id="item-name" class="hidden"></div>
+      <div id="toast" class="hidden"></div>
+      <div id="debug" class="hidden"></div>
+      <div id="hint">Click to lock mouse &middot; WASD move &middot; Space jump &middot; E inventory</div>
+    </div>
+
+    <!-- Inventory -->
+    <div id="inventory" class="hidden">
+      <div class="inv-panel">
+        <h2>Inventory</h2>
+        <p class="inv-sub">Click an item, then click a hotbar slot to bind it.</p>
+        <div id="inv-grid"></div>
+        <h3>Hotbar</h3>
+        <div id="inv-hotbar"></div>
+        <div class="inv-close-hint">Press <b>E</b> or <b>Esc</b> to close</div>
+      </div>
+    </div>
+
+    <!-- Title / start screen -->
+    <div id="overlay">
+      <div class="overlay-card">
+        <div class="logo">TERRAFORGE</div>
+        <div class="tagline">A realistic voxel sandbox &mdash; mine, build, explore</div>
+        <div class="controls-grid">
+          <div><kbd>W A S D</kbd> Move</div>
+          <div><kbd>Space</kbd> Jump / fly up</div>
+          <div><kbd>Shift</kbd> Sneak / fly down</div>
+          <div><kbd>Double W</kbd> Sprint</div>
+          <div><kbd>LMB</kbd> Hold to mine</div>
+          <div><kbd>RMB</kbd> Place block</div>
+          <div><kbd>1&ndash;9</kbd> / <kbd>Wheel</kbd> Hotbar</div>
+          <div><kbd>E</kbd> Inventory</div>
+          <div><kbd>Double Space</kbd> Toggle fly</div>
+          <div><kbd>F3</kbd> Debug info</div>
+        </div>
+        <button id="play-btn">CLICK TO PLAY</button>
+        <div class="seed-line">procedural world &middot; day/night cycle &middot; save to browser</div>
+      </div>
+    </div>
+
+    <!-- Loading -->
+    <div id="loading">
+      <div class="load-inner">
+        <div class="load-title">TERRAFORGE</div>
+        <div class="load-bar"><div id="load-fill"></div></div>
+        <div id="load-label">Generating world&hellip;</div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
