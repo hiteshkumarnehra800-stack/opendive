@@ -75,10 +75,24 @@ export class Interaction {
     this._igniteCd = 0;
   }
 
-  /** Fill a validated rectangular frame with the portal curtain. */
+  /**
+   * Fill a validated frame with a portal curtain.
+   * @returns 'nether' | 'end' | null
+   */
   tryIgnite(hit) {
-    if (!hit || hit.id !== BLOCK.OBSIDIAN) return false;
-    // frame plane is perpendicular to the clicked face; top/bottom clicks try both
+    if (!hit || hit.id !== BLOCK.OBSIDIAN) return null;
+
+    // Horizontal (flat) obsidian ring → End portal
+    if (hit.ny !== 0) {
+      const cells = this._findEndFrame(hit);
+      if (cells) {
+        for (const c of cells) this.world.setBlock(c[0], c[1], c[2], BLOCK.END_PORTAL);
+        this.onIgnite?.('end');
+        return 'end';
+      }
+    }
+
+    // Vertical obsidian frame → nether portal
     const axes = [];
     if (hit.nz !== 0) axes.push('z');
     else if (hit.nx !== 0) axes.push('x');
@@ -89,11 +103,46 @@ export class Interaction {
         for (const c of cells) {
           this.world.setBlock(c[0], c[1], c[2], BLOCK.PORTAL);
         }
-        this.onIgnite?.(cells[0][0], cells[0][1], cells[0][2]);
-        return true;
+        this.onIgnite?.('nether');
+        return 'nether';
       }
     }
-    return false;
+    return null;
+  }
+
+  /**
+   * Flat 5×5 obsidian ring with a 3×3 air interior in the XZ plane
+   * through the clicked block (the End portal frame).
+   */
+  _findEndFrame(hit) {
+    const y = hit.y;
+    for (let ix = hit.x - 3; ix <= hit.x + 1; ix++) {
+      for (let iz = hit.z - 3; iz <= hit.z + 1; iz++) {
+        let ok = true;
+        // interior: all AIR
+        for (let dx = 0; dx <= 2 && ok; dx++) {
+          for (let dz = 0; dz <= 2 && ok; dz++) {
+            if (this.world.getBlock(ix + dx, y, iz + dz) !== BLOCK.AIR) ok = false;
+          }
+        }
+        // ring: all OBSIDIAN
+        for (let dx = -1; dx <= 3 && ok; dx++) {
+          for (let dz = -1; dz <= 3 && ok; dz++) {
+            const inner = dx >= 0 && dx <= 2 && dz >= 0 && dz <= 2;
+            if (inner) continue;
+            if (this.world.getBlock(ix + dx, y, iz + dz) !== BLOCK.OBSIDIAN) ok = false;
+          }
+        }
+        if (ok) {
+          const cells = [];
+          for (let dx = 0; dx <= 2; dx++) {
+            for (let dz = 0; dz <= 2; dz++) cells.push([ix + dx, y, iz + dz]);
+          }
+          return cells;
+        }
+      }
+    }
+    return null;
   }
 
   /**

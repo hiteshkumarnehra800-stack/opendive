@@ -29,8 +29,16 @@ Open the printed URL (default `http://localhost:5173`), create or pick a **world
 - **Weather** — dynamic rain and thunderstorms with falling streaks, storm-dimmed sun/sky, lightning flashes, rolling thunder, and snowfall on snowy biomes (suspended in the Nether).
 - **The Nether** — build a 3×4 obsidian frame and light it with **flint & steel**; lava sea, netherrack caverns, glowstone, soul sand, quartz ore, basalt, and a bedrock ceiling. Same X/Z travel with an arrival platform + lit return portal. Red sky/fog, no weather.
 - **Nether fortresses** — corridor grid of nether-brick halls with window slits, support pillars over the lava, and soul-sand **nether wart** farms at the intersections.
-- **Health** — hearts, drowning air bubbles, fall damage, lava burn, zombie attacks, natural regen, a death screen and respawn (back at the world spawn, in the overworld).
-- **Zombies** — spawn in the dark, chase and jump at you, deal contact damage; punch them back with LMB (attack takes priority over mining).
+- **Health** — hearts, drowning air bubbles, fall damage, lava burn, mob attacks, explosions, natural regen, a death screen with the actual cause of death, and respawn (back at the world spawn, in the overworld).
+- **87 mobs** — every mob from the roster is in the game with its own blocky model, category and spawn rules:
+  - *Passive* (36): cow, pig, chicken, sheep, rabbit, llama, donkey, mooshroom, panda, polar bear, fox, goat, camel, frog, armadillo, axolotl, dolphin, turtle, squid, glow squid, cod, salmon, pufferfish, tropical fish, sniffer, nautilus, allay, bat, villager, wandering trader, horse, mule, parrot, strider, tadpole, camel husk, happy ghast, zombie nautilus, …
+  - *Neutral* (18): wolf, ocelot, cat, bee, iron golem, enderman, spider, cave spider, slime, magma cube, piglin, piglin brute, zombified piglin, snow golem, zombie/skeleton horse, trader llama, drowned — most fight back when provoked.
+  - *Hostile* (31): zombie, husk, drowned, stray, skeleton, wither skeleton, witch, creeper (hisses, then explodes and breaks blocks), phantom, ghast, blaze, endermite, shulker, silverfish, vex, vindicator, pillager, ravager, evoker, warden (sonic boom), guardian, elder guardian, hoglin, zoglin, parched, breeze, bogged, creaking, zombie villager, …
+  - *Bosses* (2) with health bars — see below.
+- **AI behaviors** — flocking wanderers, flee-on-hit animals, pack hunters, flyers, swimmers, spider leap-attacks, enderman teleport-anger, llama spitting, ranged skeleton/witch volleys, evoker fangs, warden sonics, splitter slimes, and projectiles (arrows, fireballs, ghast fireballs, potions, homing bullets, wind charges, magic).
+- **The Wither** — build the vanilla soul-sand **T**, place three wither skull blocks on top; the structure is detected on placement and the Wither is summoned with a birth explosion. 300 HP, hovering skull volleys, block-breaking explosions, boss bar; drops a wither skull (22%).
+- **The End** — a third dimension: build a flat 5×5 obsidian ring with a 3×3 hole and light it with flint & steel (top/bottom face) to open the **End portal**. Floating end-stone island, obsidian pillars topped with end crystals, void sky with permanent stars, pre-lit return portal home (remembers where you entered).
+- **Ender Dragon** — circles the island, dives at you, breathes exploding fireballs; 200 HP boss bar, and killing it marks the world (the dragon does not respawn).
 - Walk / **double-tap W to sprint** / sneak / jump, AABB physics and collision, swimming, **double-tap Space to fly** (creative style).
 - Mine blocks (hold LMB, hardness-based timing) and place them (RMB) — mined blocks go to your inventory, placing consumes them.
 - 9-slot hotbar (keys `1–9` or mouse wheel) + inventory screen (`E`) to rebind slots (flint & steel included).
@@ -45,7 +53,7 @@ Open the printed URL (default `http://localhost:5173`), create or pick a **world
 | `Double Space` | Toggle flight |
 | `Shift` | Sneak / fly down |
 | `Double W` | Sprint |
-| `LMB` (hold) | Mine block / attack zombie |
+| `LMB` (hold) | Mine block / attack mobs |
 | `RMB` | Place block / use flint & steel (ignite portal) |
 | `1–9` / wheel | Select hotbar slot |
 | `E` | Inventory |
@@ -55,7 +63,7 @@ Open the printed URL (default `http://localhost:5173`), create or pick a **world
 ## Development
 
 ```bash
-npm test        # logic tests + texture atlas checks + GLSL injection parse checks
+npm test        # logic + texture atlas + GLSL parse + mob/end/wither tests
 npm run build   # production bundle in dist/
 ```
 
@@ -64,10 +72,11 @@ Layout:
 ```
 src/
   core/       noise, block registry, input, voxel raycast
-  world/      terrain + nether generators, world store (multi-world saves),
-              dual-dimension chunk storage, mesher (AO, culling, glow/portal)
-  gfx/        procedural PBR atlas, materials, sky (day/night + nether), post-processing
-  entities/   player physics + health, break particles, zombie mobs
+  world/      terrain + nether + End generators, world store (multi-world saves),
+              tri-dimension chunk storage, mesher (AO, culling, glow/portal/End portal)
+  gfx/        procedural PBR atlas, materials, sky (day/night + nether + End), post-processing
+  entities/   player physics + health, break particles, 87-mob registry,
+              blocky mob models, mob AI + bosses
   systems/    mining/placing/portal interaction, weather (rain/storm/snow)
   ui/         HUD, hotbar, inventory, hearts, world select, death screen
   audio/      procedural WebAudio sound effects (weather, thunder, mobs, portal)

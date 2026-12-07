@@ -8,7 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 
-import { BLOCK, BLOCK_DEFS, placeRule } from './core/blocks.js';
+import { BLOCK, BLOCK_DEFS, placeRule, TILE } from './core/blocks.js';
 import { Input } from './core/input.js';
 import { World, DIM, CHUNK_SIZE } from './world/world.js';
 import { findSpawn } from './world/generator.js';
@@ -22,7 +22,7 @@ import {
 import { SkySystem } from './gfx/sky.js';
 import { Player } from './entities/player.js';
 import { Particles } from './entities/particles.js';
-import { MobSystem } from './entities/mobs.js';
+import { MobSystem, checkWitherStructure } from './entities/mobs.js';
 import { Interaction } from './systems/interaction.js';
 import { WeatherSystem } from './systems/weather.js';
 import { HUD } from './ui/hud.js';
@@ -119,7 +119,8 @@ async function boot() {
   const terrainMat = createTerrainMaterial(THREE, maps);
   const waterMat = createWaterMaterial(THREE, maps);
   const glowMat = createGlowMaterial(THREE, maps);
-  const portalMat = createPortalMaterial(THREE, maps, sharedUniforms);
+  const portalMat = createPortalMaterial(THREE, maps, sharedUniforms, TILE.PORTAL);
+  const endPortalMat = createPortalMaterial(THREE, maps, sharedUniforms, TILE.END_PORTAL);
   const sky = new SkySystem(THREE, scene, renderer);
   scene.environment = createEnvironment(THREE, renderer);
 
@@ -143,11 +144,12 @@ async function boot() {
   let deathShown = false;
   let travelCd = 0;
   let portalCheckT = 0;
+  let lastOver = null; // last overworld standing spot (End return point)
 
   // --- chunk meshes ---
   const chunkMeshes = new Map(); // key -> { solid?, glow?, water?, portal? }
   const meshQueue = [];
-  const MESH_KEYS = ['solid', 'glow', 'water', 'portal'];
+  const MESH_KEYS = ['solid', 'glow', 'water', 'portal', 'endPortal'];
 
   function disposeChunkMesh(key) {
     const entry = chunkMeshes.get(key);
@@ -194,7 +196,7 @@ async function boot() {
         if (old[k]) { scene.remove(old[k]); old[k].geometry.dispose(); }
       }
     }
-    const { solid, glow, water, portal } = buildChunkGeometry(world, cx, cz, THREE);
+    const { solid, glow, water, portal, endPortal } = buildChunkGeometry(world, cx, cz, THREE);
     const entry = {};
     if (solid) {
       const mesh = new THREE.Mesh(solid, terrainMat);
@@ -225,6 +227,14 @@ async function boot() {
       mesh.renderOrder = 11;
       scene.add(mesh);
       entry.portal = mesh;
+    }
+    if (endPortal) {
+      const mesh = new THREE.Mesh(endPortal, endPortalMat);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.renderOrder = 12;
+      scene.add(mesh);
+      entry.endPortal = mesh;
     }
     chunkMeshes.set(key, entry);
   }
@@ -292,6 +302,43 @@ async function boot() {
 
   // Build a safe arrival platform + lit portal frame at (x,z) in the target dim.
   function buildArrival(dim, x, z) {
+    // ---- The End: central island + flat pre-lit return portal ----
+    if (dim === DIM.END) {
+      world.ensureChunk(0, 0);
+      const top = world.surfaceY(0, 0);
+      if (top == null) return { x: 0.5, y: 60, z: 0.5 };
+      const fy = top + 1;
+      for (let px = -3; px <= 3; px++) {
+        for (let pz = -6; pz <= 3; pz++) {
+          world.setBlock(px, fy - 1, pz, BLOCK.END_STONE);
+        }
+      }
+      for (let px = -1; px <= 1; px++) {
+        for (let pz = -1; pz <= 1; pz++) {
+          if (world.getBlock(px, fy - 2, pz) !== BLOCK.END_STONE) {
+            world.setBlock(px, fy - 2, pz, BLOCK.END_STONE);
+          }
+        }
+      }
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dz = -2; dz <= 2; dz++) {
+          const ring = Math.abs(dx) === 2 || Math.abs(dz) === 2;
+          world.setBlock(dx, fy - 1, dz, ring ? BLOCK.OBSIDIAN : BLOCK.END_PORTAL);
+        }
+      }
+      for (let px = -2; px <= 2; px++) {
+        for (let pz = -2; pz <= 2; pz++) {
+          for (let py = fy; py <= fy + 2; py++) {
+            if (world.getBlock(px, py, pz) !== BLOCK.AIR) world.setBlock(px, py, pz, BLOCK.AIR);
+          }
+        }
+      }
+      for (let px = -3; px <= 3; px++) {
+        for (let pz = -6; pz <= 3; pz++) remeshAt(px, pz);
+      }
+      return { x: 0.5, y: fy, z: -4.5 };
+    }
+
     // find a standing Y
     let fy = null;
     if (dim === DIM.NETHER) {
@@ -359,7 +406,7 @@ async function boot() {
     disposeAllMeshes();
     world.setDimension(dim);
     sky.setDimension(dim);
-    weather.suspended = dim === DIM.NETHER;
+    weather.suspended = dim !== DIM.OVERWORLD;
 
     if (opts.pos) {
       // explicit destination (respawn) — no arrival construction
@@ -375,23 +422,60 @@ async function boot() {
     player.vel.x = player.vel.y = player.vel.z = 0;
 
     const dest = { x: player.pos.x, z: player.pos.z };
-    await pregenAndMesh(dest.x, dest.z, 4,
-      dim === DIM.NETHER ? 'Entering the Nether…' : 'Returning to the Overworld…');
+    const label = dim === DIM.NETHER ? 'Entering the Nether…'
+      : dim === DIM.END ? 'Entering the End…'
+      : 'Returning to the Overworld…';
+    await pregenAndMesh(dest.x, dest.z, 4, label);
 
     mobs?.clearNear(player.pos, 24);
+
+    // the dragon is waiting (first visit only)
+    if (dim === DIM.END && mobs && !world.endDragonDead && !mobs.getBossBar()) {
+      mobs.spawnDragon();
+      sfx.roar(1);
+      hud.toast('The Ender Dragon circles above…', 2800);
+    }
+
     world.scheduleSave();
     refreshQueue();
   }
 
-  async function tryTravel() {
+  // step out of a portal cell so arrival doesn't re-trigger travel
+  function stepOutOfPortal(pos) {
+    const bx = Math.floor(pos.x), by = Math.floor(pos.y + 0.1), bz = Math.floor(pos.z);
+    const here = world.getBlock(bx, by, bz);
+    if (here !== BLOCK.END_PORTAL && here !== BLOCK.PORTAL) return pos;
+    for (const [ox, oz] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1]]) {
+      const id = world.getBlock(bx + ox, by, bz + oz);
+      const def = BLOCK_DEFS[id];
+      if ((id === BLOCK.AIR || (def && def.kind === 'plant')) &&
+          (id !== BLOCK.END_PORTAL && id !== BLOCK.PORTAL)) {
+        return { x: bx + ox + 0.5, y: pos.y, z: bz + oz + 0.5 };
+      }
+    }
+    return { x: pos.x + 1.5, y: pos.y, z: pos.z };
+  }
+
+  async function tryTravel(target = null, opts = {}) {
     if (travelCd > 0 || !world || !player || deathShown) return;
+    const dest = target || (world.dimension === DIM.NETHER ? DIM.OVERWORLD : DIM.NETHER);
+    if (dest === world.dimension) return;
     travelCd = 4;
-    const target = world.dimension === DIM.NETHER ? DIM.OVERWORLD : DIM.NETHER;
     sfx.portal();
-    hud.toast(target === DIM.NETHER ? 'Entering the Nether…' : 'Returning to the Overworld…', 2000);
-    await switchDimension(target);
-    if (target === DIM.NETHER) hud.toast('Entered the Nether', 2400);
-    else hud.toast('Returned to the Overworld', 2400);
+    if (dest === DIM.END) hud.toast('Entering the End…', 2000);
+    else if (opts.endReturn) hud.toast('Leaving the End…', 2000);
+    else hud.toast(dest === DIM.NETHER ? 'Entering the Nether…' : 'Returning to the Overworld…', 2000);
+
+    const switchOpts = {};
+    if (opts.endReturn && lastOver) {
+      switchOpts.pos = stepOutOfPortal(lastOver);
+      switchOpts.arrival = false;
+    }
+    await switchDimension(dest, switchOpts);
+
+    if (dest === DIM.NETHER) hud.toast('Entered the Nether', 2400);
+    else if (dest === DIM.END) hud.toast('Entered the End', 2400);
+    else hud.toast(opts.endReturn ? 'Returned from the End' : 'Returned to the Overworld', 2400);
   }
 
   // ---------------------------------------------------------------------------
@@ -453,11 +537,57 @@ async function boot() {
     mobs = new MobSystem(scene, world);
     interaction.mobs = mobs;
 
+    mobs.onPlayerHit = (dmg, cause) => {
+      const line = cause === 'explosion' ? 'was blown up'
+        : cause === 'projectile' ? 'was struck down'
+        : `was slain by a ${cause}`;
+      if (player.damage(dmg, line)) sfx.hurt();
+    };
+    mobs.onDrop = (def, x, y, z, dropId) => {
+      if (inv[dropId] != null) {
+        inv[dropId]++;
+        refreshHotbar();
+        sfx.pickup();
+        hud.toast(`+1 ${BLOCK_DEFS[dropId]?.name || dropId}`);
+      }
+    };
+    mobs.onExplosion = (ex, ey, ez, er) => {
+      let broke = 0;
+      let lastId = BLOCK.STONE;
+      const R = Math.ceil(er);
+      const bx0 = Math.floor(ex), by0 = Math.floor(ey), bz0 = Math.floor(ez);
+      for (let dx = -R; dx <= R; dx++) {
+        for (let dy = -R; dy <= R; dy++) {
+          for (let dz = -R; dz <= R; dz++) {
+            if (dx * dx + dy * dy + dz * dz > er * er) continue;
+            const bx = bx0 + dx, by = by0 + dy, bz = bz0 + dz;
+            const id = world.getBlock(bx, by, bz);
+            if (!id) continue;
+            const bdef = BLOCK_DEFS[id];
+            if (!bdef || bdef.hardness == null || bdef.hardness >= 1) continue;
+            if (bdef.kind === 'fluid' || bdef.kind === 'portal') continue;
+            world.setBlock(bx, by, bz, BLOCK.AIR);
+            lastId = id;
+            broke++;
+            if (broke <= 14) particles.burst(bx, by, bz, id, 4);
+          }
+        }
+      }
+      if (broke) {
+        for (let dx = -2; dx <= 2; dx++) {
+          for (let dz = -2; dz <= 2; dz++) remeshAt(bx0 + dx, bz0 + dz);
+        }
+      }
+      sfx.explode();
+    };
+
     await pregenAndMesh(spawn.x, spawn.z, 4, 'Generating terrain…');
 
     gameStarted = false;
     deathShown = false;
     travelCd = 0;
+    lastOver = null;
+    hud.setBossBar(null);
     hud.show();
     hud.updateVitals(player.health, player.maxHealth, player.air);
     refreshHotbar();
@@ -628,13 +758,28 @@ async function boot() {
       refreshHotbar();
       remeshAt(x, z);
       sfx.place(def.sound || 'stone');
+      if (id === BLOCK.WITHER_SKULL) {
+        // vanilla-style Wither summon: 3 skulls atop a soul-sand T
+        const struct = checkWitherStructure(world, x, y, z);
+        if (struct) {
+          const [cx, cy, cz] = struct.center;
+          for (const [sx, sy, sz] of struct.skulls) world.setBlock(sx, sy, sz, BLOCK.AIR);
+          for (let dx = -2; dx <= 2; dx++) {
+            for (let dz = -2; dz <= 2; dz++) remeshAt(cx + dx, cz + dz);
+          }
+          world.scheduleSave();
+          mobs?.spawnWither(cx + 0.5, cy + 1, cz + 0.5);
+          hud.toast('The Wither has been summoned!', 2800);
+          sfx.roar(1);
+        }
+      }
       return true;
     }
     return false;
   };
 
-  interaction.onIgnite = () => {
-    hud.toast('Portal opened!', 2200);
+  interaction.onIgnite = (type) => {
+    hud.toast(type === 'end' ? 'The End portal has opened!' : 'Portal opened!', 2200);
   };
 
   // footstep material
@@ -671,7 +816,8 @@ async function boot() {
     else facing = dir.z > 0 ? 'south' : 'north';
     const tod = sky.time < 0.25 ? 'morning' : sky.time < 0.4 ? 'afternoon'
       : sky.time < 0.55 ? 'evening' : 'night';
-    const dimName = world.dimension === DIM.NETHER ? 'nether' : 'overworld';
+    const dimName = world.dimension === DIM.NETHER ? 'nether'
+      : world.dimension === DIM.END ? 'end' : 'overworld';
     return [
       `TerraForge  ${fps.toFixed(0)} fps`,
       `XYZ  ${p.x.toFixed(2)} / ${p.y.toFixed(2)} / ${p.z.toFixed(2)}`,
@@ -690,7 +836,7 @@ async function boot() {
   // Death & respawn
   // ---------------------------------------------------------------------------
   async function respawnPlayer() {
-    if (world.dimension !== DIM.NETHER) {
+    if (world.dimension === DIM.OVERWORLD) {
       player.setPosition(player.spawn.x, player.spawn.y, player.spawn.z);
       player.respawn();
     } else {
@@ -796,7 +942,8 @@ async function boot() {
       // sky / time / fog
       sky.update(dt, camera.position, player.headInWater);
       const dayF = sky.dayFactor;
-      const dimF = world.dimension === DIM.NETHER ? 0.35 : 1;
+      const dimF = world.dimension === DIM.NETHER ? 0.35
+        : world.dimension === DIM.END ? 0.45 : 1;
       terrainMat.envMapIntensity = (0.15 + 0.55 * dayF) * dimF;
       waterMat.envMapIntensity = (0.2 + 0.85 * dayF) * dimF;
       glowMat.envMapIntensity = 0.1 * dimF;
@@ -813,13 +960,16 @@ async function boot() {
 
       // mobs
       if (mobs && active && !player.dead) {
-        mobs.update(dt, player.pos, sky.dayFactor,
-          (dmg) => {
-            if (player.damage(dmg, 'was slain by a Zombie')) {
-              sfx.hurt();
-            }
-          },
-          (vol) => sfx.zombie(vol));
+        mobs.update(dt, player.pos, sky.dayFactor, {
+          playerInWater: player.inWater,
+          lookDir,
+          eyePos: camera.position,
+          allowSpawn: gameStarted && !player.dead,
+          onGroan: (vol) => sfx.zombie(vol),
+          onHiss: () => sfx.hiss(),
+          onSonic: () => { /* screen effect reserved */ },
+        });
+        hud.setBossBar(mobs.getBossBar());
       }
 
       // vitals HUD
@@ -828,16 +978,30 @@ async function boot() {
       // death
       checkDeath();
 
-      // portal travel check
+      // remember overworld spot for the End return portal
+      if (world.dimension === DIM.OVERWORLD) {
+        lastOver = { x: player.pos.x, y: player.pos.y, z: player.pos.z };
+      }
+
+      // portal travel check (nether curtain or End portal floor)
       travelCd = Math.max(0, travelCd - dt);
       portalCheckT -= dt;
-      if (portalCheckT <= 0 && travelCd <= 0 && gameStarted && !player.dead) {
+      if (portalCheckT <= 0 && travelCd <= 0 && gameStarted && !player.dead && !hud.invOpen) {
         portalCheckT = 0.4;
         const bx = Math.floor(player.pos.x);
         const bz = Math.floor(player.pos.z);
         const feet = world.getBlock(bx, Math.floor(player.pos.y + 0.1), bz);
         const eye = world.getBlock(bx, Math.floor(player.eyeY), bz);
-        if ((feet === BLOCK.PORTAL || eye === BLOCK.PORTAL) && !hud.invOpen) {
+        const inEndP = feet === BLOCK.END_PORTAL || eye === BLOCK.END_PORTAL;
+        const inNP = feet === BLOCK.PORTAL || eye === BLOCK.PORTAL;
+        if (inEndP && world.dimension !== DIM.NETHER) {
+          if (world.dimension === DIM.OVERWORLD) {
+            tryTravel(DIM.END).catch((e) => console.error('travel failed', e));
+          } else {
+            tryTravel(DIM.OVERWORLD, { endReturn: true })
+              .catch((e) => console.error('travel failed', e));
+          }
+        } else if (inNP && world.dimension !== DIM.END) {
           tryTravel().catch((e) => console.error('travel failed', e));
         }
       }

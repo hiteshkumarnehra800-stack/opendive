@@ -45,6 +45,11 @@ export const TILE = {
   QUARTZ_ORE: 37,
   PORTAL: 38,
   FLINT_STEEL: 39,
+  // End / boss
+  END_STONE: 40,
+  END_PORTAL: 41,
+  WITHER_SKULL: 42,
+  END_CRYSTAL: 43,
 };
 
 export const BLOCK = {
@@ -86,6 +91,11 @@ export const BLOCK = {
   QUARTZ_ORE: 34,
   PORTAL: 35,
   FLINT_STEEL: 36,
+  // End / boss
+  END_STONE: 37,
+  END_PORTAL: 38,
+  WITHER_SKULL: 39,
+  END_CRYSTAL: 40,
 };
 
 // kind: 'solid' | 'cutout' | 'plant' | 'fluid' | 'portal' | 'item' | 'air'
@@ -240,6 +250,26 @@ export const BLOCK_DEFS = {
   [BLOCK.FLINT_STEEL]: {
     name: 'Flint and Steel', kind: 'item', hardness: Infinity, drop: BLOCK.AIR,
     faces: [TILE.FLINT_STEEL, TILE.FLINT_STEEL, TILE.FLINT_STEEL], sound: 'stone',
+  },
+
+  // ---- End / boss ----
+  [BLOCK.END_STONE]: {
+    name: 'End Stone', kind: 'solid', hardness: 1.1, drop: BLOCK.END_STONE,
+    faces: [TILE.END_STONE, TILE.END_STONE, TILE.END_STONE], sound: 'stone',
+  },
+  [BLOCK.END_PORTAL]: {
+    name: 'End Portal', kind: 'portal', hardness: Infinity, drop: BLOCK.AIR,
+    faces: [TILE.END_PORTAL, TILE.END_PORTAL, TILE.END_PORTAL], sound: 'glass',
+    emissive: true,
+  },
+  [BLOCK.WITHER_SKULL]: {
+    name: 'Wither Skeleton Skull', kind: 'solid', hardness: 0.6, drop: BLOCK.WITHER_SKULL,
+    faces: [TILE.WITHER_SKULL, TILE.WITHER_SKULL, TILE.WITHER_SKULL], sound: 'stone',
+  },
+  [BLOCK.END_CRYSTAL]: {
+    name: 'End Crystal', kind: 'solid', hardness: 0.8, drop: BLOCK.END_CRYSTAL,
+    faces: [TILE.END_CRYSTAL, TILE.END_CRYSTAL, TILE.END_CRYSTAL], sound: 'glass',
+    emissive: true,
   },
 };
 

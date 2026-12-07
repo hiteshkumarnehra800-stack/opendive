@@ -378,7 +378,7 @@ test('ignites a valid 3×4 obsidian frame', () => {
   const it = makeInteraction(w);
   // click the left pillar's front face
   const hit = { id: BLOCK.OBSIDIAN, x: -1, y: 41, z: 5, nx: 0, ny: 0, nz: 1 };
-  assert.strictEqual(it.tryIgnite(hit), true, 'frame not detected');
+  assert.strictEqual(it.tryIgnite(hit), 'nether', 'frame not detected');
   for (let dx = 0; dx <= 2; dx++) {
     for (let dy = 0; dy <= 3; dy++) {
       assert.strictEqual(w.getBlock(dx, 40 + dy, 5), BLOCK.PORTAL,
@@ -397,7 +397,7 @@ test('rejects an incomplete frame', () => {
   w.setBlock(3, 44, 5, BLOCK.AIR); // break the top-right corner of the ring
   const it = makeInteraction(w);
   const hit = { id: BLOCK.OBSIDIAN, x: -1, y: 41, z: 5, nx: 0, ny: 0, nz: 1 };
-  assert.strictEqual(it.tryIgnite(hit), false, 'broken frame accepted');
+  assert.strictEqual(it.tryIgnite(hit), null, 'broken frame accepted');
   assert.notStrictEqual(w.getBlock(1, 41, 5), BLOCK.PORTAL, 'portal placed anyway');
 });
 
@@ -408,7 +408,7 @@ test('ignites from the bottom face of the frame', () => {
   const it = makeInteraction(w);
   // click the bottom row (top face normal +Y toward camera above)
   const hit = { id: BLOCK.OBSIDIAN, x: 1, y: 39, z: 5, nx: 0, ny: 1, nz: 0 };
-  assert.strictEqual(it.tryIgnite(hit), true, 'frame not detected from bottom');
+  assert.strictEqual(it.tryIgnite(hit), 'nether', 'frame not detected from bottom');
   assert.strictEqual(w.getBlock(1, 41, 5), BLOCK.PORTAL, 'interior empty');
 });
 

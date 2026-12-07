@@ -3,10 +3,11 @@
 
 import { Generator, CHUNK_SIZE, CHUNK_HEIGHT, SEA_LEVEL } from './generator.js';
 import { NetherGenerator } from './nether.js';
+import { EndGenerator } from './end.js';
 import { BLOCK } from '../core/blocks.js';
 import { loadSave, writeSave } from './store.js';
 
-export const DIM = { OVERWORLD: 'overworld', NETHER: 'nether' };
+export const DIM = { OVERWORLD: 'overworld', NETHER: 'nether', END: 'end' };
 
 export class World {
   constructor(seed = 1337, worldId = null) {
@@ -15,10 +16,13 @@ export class World {
     this.dimension = DIM.OVERWORLD;
     this.gen = new Generator(seed);
     this.netherGen = new NetherGenerator(seed);
+    this.endGen = new EndGenerator(seed);
     this.dims = {
       [DIM.OVERWORLD]: { chunks: new Map(), edits: new Map() },
       [DIM.NETHER]: { chunks: new Map(), edits: new Map() },
+      [DIM.END]: { chunks: new Map(), edits: new Map() },
     };
+    this.endDragonDead = false; // persisted via save flags
     this.dirty = new Set(); // chunk keys needing remesh (current dimension)
     this.loadSaves();
   }
@@ -31,28 +35,32 @@ export class World {
   editKey(x, y, z) { return x + ',' + y + ',' + z; }
 
   generator(dim = this.dimension) {
-    return dim === DIM.NETHER ? this.netherGen : this.gen;
+    if (dim === DIM.NETHER) return this.netherGen;
+    if (dim === DIM.END) return this.endGen;
+    return this.gen;
   }
 
   loadSaves() {
     if (!this.worldId) return;
     const save = loadSave(this.worldId);
-    for (const dim of [DIM.OVERWORLD, DIM.NETHER]) {
+    for (const dim of [DIM.OVERWORLD, DIM.NETHER, DIM.END]) {
       const src = save[dim] || {};
       for (const [k, v] of Object.entries(src)) {
         this.dims[dim].edits.set(k, v);
       }
     }
+    this.endDragonDead = !!(save.flags && save.flags.endDragonDead);
   }
 
   saveEdits() {
     if (!this.worldId) return;
     const data = {};
-    for (const dim of [DIM.OVERWORLD, DIM.NETHER]) {
+    for (const dim of [DIM.OVERWORLD, DIM.NETHER, DIM.END]) {
       const obj = {};
       for (const [k, v] of this.dims[dim].edits) obj[k] = v;
       data[dim] = obj;
     }
+    data.flags = { endDragonDead: !!this.endDragonDead };
     writeSave(this.worldId, data);
   }
 

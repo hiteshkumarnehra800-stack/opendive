@@ -128,6 +128,30 @@ export class HUD {
     this.deathEl?.classList.add('hidden');
   }
 
+  // ---------- boss health bar ----------
+  setBossBar(bar) {
+    const key = bar ? `${bar.name}|${Math.ceil(bar.hp)}` : 'none';
+    if (this._bossKey === key) return;
+    this._bossKey = key;
+    if (!this.bossEl) {
+      const el = document.createElement('div');
+      el.id = 'boss-bar';
+      el.className = 'hidden';
+      el.innerHTML = '<div class="boss-name"></div><div class="boss-track"><div class="boss-fill"></div></div>';
+      document.getElementById('hud').appendChild(el);
+      this.bossEl = el;
+      this.bossName = el.querySelector('.boss-name');
+      this.bossFill = el.querySelector('.boss-fill');
+    }
+    if (!bar) {
+      this.bossEl.classList.add('hidden');
+      return;
+    }
+    this.bossEl.classList.remove('hidden');
+    this.bossName.textContent = bar.name;
+    this.bossFill.style.width = `${Math.max(0, Math.min(100, (bar.hp / bar.max) * 100))}%`;
+  }
+
   // ---------- world select ----------
   showWorldSelect({ worlds, activeId, onPlay, onCreate, onDelete }) {
     let el = document.getElementById('world-select');

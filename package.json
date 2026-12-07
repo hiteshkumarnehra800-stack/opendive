@@ -3,12 +3,12 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "TerraForge — a realistic-looking voxel sandbox game (Minecraft-like mechanics, PBR graphics)",
+  "description": "TerraForge \u2014 a realistic-looking voxel sandbox game (Minecraft-like mechanics, PBR graphics)",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node tests/logic.test.mjs && node tests/texture.test.mjs && node tests/shader.test.mjs"
+    "test": "node tests/logic.test.mjs && node tests/texture.test.mjs && node tests/shader.test.mjs && node tests/mobs.test.mjs"
   },
   "dependencies": {
     "three": "^0.171.0"

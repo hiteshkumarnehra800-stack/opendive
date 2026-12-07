@@ -203,6 +203,7 @@ export function buildChunkGeometry(world, cx, cz, THREE) {
   const glow = new GeoBuf();
   const water = new GeoBuf();
   const portal = new GeoBuf();
+  const endPortal = new GeoBuf();
   const baseX = cx * CHUNK_SIZE;
   const baseZ = cz * CHUNK_SIZE;
   const SIZE = CHUNK_SIZE;
@@ -242,7 +243,9 @@ export function buildChunkGeometry(world, cx, cz, THREE) {
         // route to the right buffer
         let target;
         let lower = false;
-        if (def.kind === 'portal') {
+        if (id === BLOCK.END_PORTAL) {
+          target = endPortal;
+        } else if (def.kind === 'portal') {
           target = portal;
         } else if (def.kind === 'fluid') {
           if (id === BLOCK.WATER) { target = water; }
@@ -298,6 +301,7 @@ export function buildChunkGeometry(world, cx, cz, THREE) {
     glow: toGeometry(glow, THREE),
     water: toGeometry(water, THREE),
     portal: toGeometry(portal, THREE),
+    endPortal: toGeometry(endPortal, THREE),
   };
 }
 

@@ -14,6 +14,7 @@ export class SkySystem {
     this.dim = 'overworld';
     this.rain = 0;
     this.flashT = 0;
+    this._endApplied = false;
 
     this.sunDir = new THREE.Vector3(0, 1, 0);
     this.sunColor = new THREE.Color(1, 1, 1);
@@ -24,6 +25,7 @@ export class SkySystem {
       uTime: { value: 0 },
       uDay: { value: 1 },
       uNether: { value: 0 },
+      uEnd: { value: 0 },
       uRain: { value: 0 },
     };
 
@@ -48,6 +50,7 @@ export class SkySystem {
         uniform float uTime;
         uniform float uDay;
         uniform float uNether;
+        uniform float uEnd;
         uniform float uRain;
 
         float hash21(vec2 p) {
@@ -96,6 +99,32 @@ export class SkySystem {
             // dim embers drifting upward
             float ember = step(0.9975, hash31(floor(dir * 220.0 + vec3(0.0, uTime * 2.0, 0.0))));
             sky += vec3(1.0, 0.45, 0.12) * ember * 0.5;
+            gl_FragColor = vec4(sky, 1.0);
+            #include <colorspace_fragment>
+            return;
+          }
+
+          // ---- the End: void black with permanent stars & a violet haze ----
+          if (uEnd > 0.5) {
+            float h2 = dir.y;
+            vec3 deep = vec3(0.008, 0.004, 0.016);
+            vec3 haze = vec3(0.05, 0.02, 0.09);
+            float glowE = smoothstep(0.6, -0.4, h2);
+            vec3 sky = mix(deep, haze, glowE * 0.7);
+            // permanent stars
+            vec3 sp = dir * 200.0;
+            vec3 ip = floor(sp);
+            float star = hash31(ip);
+            if (star > 0.996) {
+              vec3 fp = fract(sp) - 0.5;
+              float d = length(fp);
+              float b = smoothstep(0.42, 0.0, d) * (star - 0.996) / 0.004;
+              float tw = 0.7 + 0.3 * sin(uTime * 2.0 + star * 80.0);
+              sky += vec3(0.9, 0.85, 1.0) * b * tw * 1.3;
+            }
+            // faint violet nebula bands
+            float neb = fbm(dir.xz * 2.4 + vec2(40.0, 90.0));
+            sky += vec3(0.06, 0.02, 0.1) * smoothstep(0.5, 0.8, neb) * (0.4 + glowE);
             gl_FragColor = vec4(sky, 1.0);
             #include <colorspace_fragment>
             return;
@@ -253,6 +282,10 @@ export class SkySystem {
       this._updateNether(dt, cameraPos);
       return;
     }
+    if (this.dim === 'end') {
+      this._updateEnd(dt, cameraPos);
+      return;
+    }
 
     // sun light color/intensity (storm dims the sun)
     const stormDim = 1 - this.rain * 0.75;
@@ -360,13 +393,45 @@ export class SkySystem {
     this.mesh.position.copy(cameraPos);
   }
 
-  /** Switch between overworld and nether appearance. */
+  _updateEnd(dt, cameraPos) {
+    this.sunDir.set(0.3, 0.8, 0.5).normalize();
+    this.sun.color.setRGB(0.55, 0.4, 0.8);
+    this.sunColor.setRGB(0.55, 0.4, 0.8);
+    this.sun.intensity = 0.35;
+
+    const focus = cameraPos;
+    this.sun.position.set(focus.x + 60, focus.y + 120, focus.z + 40);
+    this.sun.target.position.copy(focus);
+    this.sun.target.updateMatrixWorld();
+
+    this.hemi.intensity = 0.32;
+    this.hemi.color.setRGB(0.4, 0.3, 0.55);
+    this.hemi.groundColor.setRGB(0.06, 0.04, 0.1);
+    this.ambient.intensity = 0.22;
+    this.ambient.color.setRGB(0.3, 0.22, 0.42);
+
+    this.fog.color.setRGB(0.03, 0.015, 0.055);
+    this.fog.density = 0.006;
+
+    this.uniforms.uTime.value += dt;
+    this.uniforms.uDay.value = 1;
+    this.uniforms.uNether.value = 0;
+    this.uniforms.uEnd.value = 1;
+    sharedUniforms.uTime.value += dt;
+    sharedUniforms.uDayFactor.value = 0.7;
+    sharedUniforms.uSunColor.value.copy(this.sunColor);
+
+    this.mesh.position.copy(cameraPos);
+  }
+
+  /** Switch between overworld / nether / end appearance. */
   setDimension(dim) {
     if (dim === this.dim) return;
     this.dim = dim;
     this.uniforms.uNether.value = dim === 'nether' ? 1 : 0;
+    this.uniforms.uEnd.value = dim === 'end' ? 1 : 0;
     if (dim === 'overworld') {
-      // restore hemisphere ground color (nether mutates it)
+      // restore hemisphere ground color (nether/end mutate it)
       this.hemi.groundColor.setRGB(0.353, 0.314, 0.251);
       this.fog.density = 0.0075;
       this.sun.shadow.autoUpdate = true;

@@ -236,6 +236,42 @@ export class Sfx {
     this._noise({ dur: 0.9, freq: 900, q: 0.8, gain: 0.12, type: 'bandpass', sweep: 2400 });
   }
 
+  hiss() {
+    this._noise({ dur: 0.5, freq: 3200, q: 0.4, gain: 0.12, type: 'highpass', sweep: -1800 });
+  }
+
+  explode() {
+    if (!this.ensure()) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    // low boom
+    this._thud({ freq: 110, dur: 0.5, gain: 0.5, type: 'sawtooth', endFreq: 32 });
+    this._noise({ dur: 0.7, freq: 900, q: 0.3, gain: 0.35, type: 'lowpass', sweep: -750 });
+    this._noise({ dur: 0.25, freq: 4000, q: 0.5, gain: 0.2, type: 'highpass', delay: 0.02 });
+  }
+
+  roar(vol = 0.7) {
+    if (!this.ensure()) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(70, t);
+    osc.frequency.linearRampToValueAtTime(48, t + 0.9);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(700, t);
+    lp.frequency.linearRampToValueAtTime(220, t + 0.9);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.3 * vol, t + 0.1);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
+    osc.connect(lp).connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + 1.2);
+    this._noise({ dur: 0.8, freq: 500, q: 0.4, gain: 0.14 * vol, type: 'lowpass', sweep: -300 });
+  }
+
   _getNoiseBuffer(dur) {
     if (this._nbCache && this._nbCache.duration === dur) return this._nbCache;
     const ctx = this.ctx;

@@ -904,6 +904,95 @@ function paintPortal(buf) {
   }
 }
 
+function paintEndStone(buf) {
+  for (let y = 0; y < CONTENT; y++) {
+    for (let x = 0; x < CONTENT; x++) {
+      const n = nz.fbm2(x * 0.05, y * 0.05, 5);
+      const n2 = nz.noise2(x * 0.4, y * 0.4);
+      const pits = nz.fbm2(x * 0.12 + 40, y * 0.12, 4);
+      let r = 214 + n * 26 + n2 * 12;
+      let g = 216 + n * 24 + n2 * 12;
+      let b = 170 + n * 30 + n2 * 14;
+      let height = 0.5 + n * 0.3 + n2 * 0.1;
+      if (pits > 0.5) { r -= 26; g -= 24; b -= 14; height -= 0.12; } // crater speckles
+      buf.px(x, y, clamp255(r), clamp255(g), clamp255(b), 255, height, 0.9);
+    }
+  }
+}
+
+function paintEndPortal(buf) {
+  // dark violet void with drifting star specks — heavily transparent
+  for (let y = 0; y < CONTENT; y++) {
+    for (let x = 0; x < CONTENT; x++) {
+      const swirl = nz.fbm2(x * 0.035 + 3, y * 0.035 + 9, 5);
+      const deep = nz.noise2(x * 0.2, y * 0.2);
+      let r = 30 + swirl * 60 + deep * 20;
+      let g = 8 + swirl * 25;
+      let b = 60 + swirl * 120 + deep * 40;
+      // stars
+      let a = 120 + swirl * 110;
+      if (nz.noise2(x * 0.9 + 7, y * 0.9 + 7) > 0.78) { r += 150; g += 140; b += 160; a = 255; }
+      buf.px(x, y, clamp255(r), clamp255(g), clamp255(b), clamp255(a), 0.5 + swirl * 0.3, 0.2, 0.0);
+    }
+  }
+}
+
+function paintWitherSkull(buf) {
+  // charcoal skull face on transparent-ish block (full block cube w/ face)
+  for (let y = 0; y < CONTENT; y++) {
+    for (let x = 0; x < CONTENT; x++) {
+      const n = nz.noise2(x * 0.5, y * 0.5);
+      let v = 44 + n * 16;
+      buf.px(x, y, v, v, v + 4, 255, 0.5 + n * 0.2, 0.85);
+    }
+  }
+  // eye sockets + nose + teeth
+  const eye = (cx, cy) => {
+    for (let y = cy; y < cy + 22; y++) {
+      for (let x = cx; x < cx + 26; x++) {
+        if (x < 0 || y < 0 || x >= CONTENT || y >= CONTENT) continue;
+        buf.px(x, y, 8, 6, 12, 255, 0.3, 0.9);
+      }
+    }
+  };
+  eye(44, 84);
+  eye(150, 84);
+  for (let y = 108; y < 130; y++) {
+    for (let x = 106; x < 122; x++) buf.px(x, y, 10, 8, 14, 255, 0.3, 0.9);
+  }
+  for (let x = 70; x < 150; x += 8) {
+    for (let y = 148; y < 172; y++) {
+      if (((x / 8) | 0) % 2 === 0) buf.px(x, y, 22, 20, 26, 255, 0.4, 0.9);
+      else buf.px(x, y, 70, 66, 76, 255, 0.5, 0.85);
+    }
+  }
+}
+
+function paintEndCrystal(buf) {
+  // glowing magenta crystal on a dark mount
+  for (let y = 0; y < CONTENT; y++) {
+    for (let x = 0; x < CONTENT; x++) {
+      const n = nz.noise2(x * 0.3, y * 0.3);
+      buf.px(x, y, 34 + n * 10, 18 + n * 8, 44 + n * 12, 255, 0.5, 0.8);
+    }
+  }
+  const cx = 118, cy = 112;
+  for (let y = 20; y < CONTENT - 10; y++) {
+    for (let x = 30; x < 210; x++) {
+      const dx = Math.abs(x - cx), dy = Math.abs(y - cy);
+      // diamond shape
+      const d = dx / 70 + dy / 95;
+      if (d > 1) continue;
+      const k = 1 - d;
+      const facet = nz.noise2(x * 0.25, y * 0.25);
+      let r = 230 + k * 25, g = 60 + k * 90, b = 235 + k * 20;
+      if (facet > 0.35) { r = 255; g = 160; b = 255; }
+      if (k > 0.8) { r = 255; g = 220; b = 255; }
+      buf.px(x, y, clamp255(r), clamp255(g), clamp255(b), 255, 0.55 + k * 0.3, 0.15, 0.0);
+    }
+  }
+}
+
 function paintFlintSteel(buf) {
   // simple icon: steel C-shape + flint shard on transparent bg
   for (let y = 0; y < CONTENT; y++) {
@@ -1002,6 +1091,10 @@ const PAINTERS = {
   [TILE.QUARTZ_ORE]: paintQuartzOre,
   [TILE.PORTAL]: paintPortal,
   [TILE.FLINT_STEEL]: paintFlintSteel,
+  [TILE.END_STONE]: paintEndStone,
+  [TILE.END_PORTAL]: paintEndPortal,
+  [TILE.WITHER_SKULL]: paintWitherSkull,
+  [TILE.END_CRYSTAL]: paintEndCrystal,
 };
 
 export function uvRect(tile) {

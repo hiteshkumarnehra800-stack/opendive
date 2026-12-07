@@ -35,7 +35,8 @@ export function raycastVoxel(world, ox, oy, oz, dx, dy, dz, maxDist = 6) {
     const id = world.getBlock(x, y, z);
     // pass through non-interactive volumes: air, fluids, the portal curtain
     if (id !== BLOCK.AIR && id !== BLOCK.WATER &&
-        id !== BLOCK.LAVA && id !== BLOCK.PORTAL) {
+        id !== BLOCK.LAVA && id !== BLOCK.PORTAL &&
+        id !== BLOCK.END_PORTAL) {
       return { x, y, z, id, nx, ny, nz, dist: t };
     }
     if (tMaxX < tMaxY && tMaxX < tMaxZ) {

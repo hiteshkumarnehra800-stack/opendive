@@ -44,6 +44,8 @@ function migrateLegacy() {
       localStorage.setItem(SAVE_PREFIX + id, JSON.stringify({
         overworld: data.edits || {},
         nether: {},
+        end: {},
+        flags: {},
       }));
       saveMeta(meta);
       localStorage.removeItem(LEGACY_KEY);
@@ -110,10 +112,12 @@ export function loadSave(worldId) {
       return {
         overworld: data.overworld || {},
         nether: data.nether || {},
+        end: data.end || {},
+        flags: data.flags || {},
       };
     }
   } catch { /* */ }
-  return { overworld: {}, nether: {} };
+  return { overworld: {}, nether: {}, end: {}, flags: {} };
 }
 
 export function writeSave(worldId, data) {

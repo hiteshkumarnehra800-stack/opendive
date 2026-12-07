@@ -216,7 +216,7 @@ export function createGlowMaterial(THREE, maps) {
 /**
  * Nether portal curtain — bright, animated, translucent.
  */
-export function createPortalMaterial(THREE, maps, sharedUniforms) {
+export function createPortalMaterial(THREE, maps, sharedUniforms, tile = TILE.PORTAL) {
   const mat = new THREE.MeshBasicMaterial({
     map: maps.albedo, // required: the shader below samples `map`
     transparent: true,
@@ -228,7 +228,7 @@ export function createPortalMaterial(THREE, maps, sharedUniforms) {
   mat.name = 'portal';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = sharedUniforms.uTime;
-    const pr = uvRect(TILE.PORTAL);
+    const pr = uvRect(tile);
     shader.uniforms.uPortalRect = {
       value: new THREE.Vector4(pr.u0, pr.v0, pr.u1 - pr.u0, pr.v1 - pr.v0),
     };
@@ -248,6 +248,6 @@ export function createPortalMaterial(THREE, maps, sharedUniforms) {
         vec4 sampledDiffuseColor = texture2D(map, pUv);
         diffuseColor *= sampledDiffuseColor;`);
   };
-  mat.customProgramCacheKey = () => 'terraforge-portal';
+  mat.customProgramCacheKey = () => `terraforge-portal-${tile}`;
   return mat;
 }
