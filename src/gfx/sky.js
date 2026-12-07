@@ -11,6 +11,9 @@ export class SkySystem {
     this.scene = scene;
     this.time = 0.11; // 0..1, 0=sunrise, 0.25=noon, 0.5=sunset, 0.75=midnight
     this.paused = false;
+    this.dim = 'overworld';
+    this.rain = 0;
+    this.flashT = 0;
 
     this.sunDir = new THREE.Vector3(0, 1, 0);
     this.sunColor = new THREE.Color(1, 1, 1);
@@ -20,6 +23,8 @@ export class SkySystem {
       uSunDir: { value: this.sunDir },
       uTime: { value: 0 },
       uDay: { value: 1 },
+      uNether: { value: 0 },
+      uRain: { value: 0 },
     };
 
     const geo = new THREE.SphereGeometry(480, 48, 32);
@@ -42,6 +47,8 @@ export class SkySystem {
         uniform vec3 uSunDir;
         uniform float uTime;
         uniform float uDay;
+        uniform float uNether;
+        uniform float uRain;
 
         float hash21(vec2 p) {
           p = fract(p * vec2(123.34, 456.21));
@@ -78,6 +85,21 @@ export class SkySystem {
           float h = dir.y;
           float sunDot = dot(dir, uSunDir);
           float elev = uSunDir.y; // sun elevation -1..1
+
+          // ---- nether: dark red expanse with a molten glow near the horizon ----
+          if (uNether > 0.5) {
+            float glowLow = smoothstep(0.55, -0.35, h);
+            float haze = fbm(dir.xz * 3.0 + uTime * 0.01) * 0.15;
+            vec3 deep = vec3(0.055, 0.008, 0.006);
+            vec3 hot  = vec3(0.45, 0.07, 0.03);
+            vec3 sky = mix(deep, hot, glowLow * (0.65 + haze));
+            // dim embers drifting upward
+            float ember = step(0.9975, hash31(floor(dir * 220.0 + vec3(0.0, uTime * 2.0, 0.0))));
+            sky += vec3(1.0, 0.45, 0.12) * ember * 0.5;
+            gl_FragColor = vec4(sky, 1.0);
+            #include <colorspace_fragment>
+            return;
+          }
 
           // ---- atmosphere gradient ----
           vec3 dayZenith  = vec3(0.18, 0.42, 0.86);
@@ -149,8 +171,10 @@ export class SkySystem {
             float cov2 = smoothstep(0.60, 0.85, n2) * 0.55;
 
             float cov = clamp(cov1 + cov2, 0.0, 1.0);
-            // fade clouds near horizon
+            // fade clouds near horizon; storm thickens the cloud deck
             cov *= smoothstep(0.015, 0.12, h);
+            cov *= 1.0 + uRain * 0.65;
+            cov = clamp(cov, 0.0, 1.0);
 
             // shading: brighter toward the sun
             float lit = 0.55 + 0.45 * pow(max(sunDot, 0.0), 2.0);
@@ -164,6 +188,9 @@ export class SkySystem {
           }
 
           gl_FragColor = vec4(sky, 1.0);
+          // rain dims and cools the whole sky
+          gl_FragColor.rgb *= (1.0 - uRain * 0.45);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(dot(gl_FragColor.rgb, vec3(0.33))), uRain * 0.25);
           #include <colorspace_fragment>
         }
       `,
@@ -205,7 +232,7 @@ export class SkySystem {
   }
 
   update(dt, cameraPos, inWater) {
-    if (!this.paused) {
+    if (!this.paused && this.dim === 'overworld') {
       this.time = (this.time + dt / DAY_LENGTH) % 1;
     }
     const t = this.time;
@@ -219,16 +246,26 @@ export class SkySystem {
     const duskAmt = clamp01(1 - Math.abs(elev) * 4) * dayAmt;
     const nightAmt = 1 - smoothstep(-0.1, 0.1, elev);
 
-    // sun light color/intensity
+    // lightning flash decay
+    if (this.flashT > 0) this.flashT = Math.max(0, this.flashT - dt * 3.5);
+
+    if (this.dim === 'nether') {
+      this._updateNether(dt, cameraPos);
+      return;
+    }
+
+    // sun light color/intensity (storm dims the sun)
+    const stormDim = 1 - this.rain * 0.75;
     const warm = new this.THREE.Color(1.0, 0.55, 0.3);
     const white = new this.THREE.Color(1.0, 0.97, 0.9);
     this.sunColor.copy(warm).lerp(white, smoothstep(0.0, 0.35, elev));
     this.sun.color.copy(this.sunColor);
-    this.sun.intensity = 3.4 * dayAmt;
+    this.sun.intensity = 3.4 * dayAmt * stormDim;
+    if (this.flashT > 0) this.sun.intensity += this.flashT * 4.0;
 
     // moon light
     if (nightAmt > 0.02) {
-      this.sun.intensity = Math.max(this.sun.intensity, 0.22 * nightAmt);
+      this.sun.intensity = Math.max(this.sun.intensity, 0.22 * nightAmt * stormDim);
       if (dayAmt < 0.15) {
         this.sun.color.setRGB(0.55, 0.65, 0.95);
         this.sunColor.setRGB(0.55, 0.65, 0.95);
@@ -249,37 +286,103 @@ export class SkySystem {
     this.sun.target.position.copy(focus);
     this.sun.target.updateMatrixWorld();
 
-    // ambient levels
-    this.hemi.intensity = 0.18 + 0.62 * dayAmt;
+    // ambient levels (storm darkens ambient too)
+    this.hemi.intensity = (0.18 + 0.62 * dayAmt) * (1 - this.rain * 0.55);
     this.hemi.color.setRGB(
       0.55 + 0.25 * dayAmt + 0.2 * duskAmt,
       0.65 + 0.2 * dayAmt,
       0.85 + 0.15 * dayAmt - 0.2 * duskAmt
     );
-    this.ambient.intensity = 0.05 + 0.1 * dayAmt;
+    this.ambient.intensity = (0.05 + 0.1 * dayAmt) * (1 - this.rain * 0.5);
+    if (this.flashT > 0) this.ambient.intensity += this.flashT * 0.5;
 
-    // fog color ≈ horizon color
+    // fog color ≈ horizon color; storms grey it out
     const fogDay = this._horizonCol.setRGB(0.66, 0.8, 0.95);
     const fogDusk = new this.THREE.Color(0.95, 0.55, 0.34);
     const fogNight = new this.THREE.Color(0.03, 0.045, 0.09);
     fogDay.lerp(fogDusk, duskAmt * 0.85).lerp(fogNight, nightAmt);
+    if (this.rain > 0) {
+      const grey = this._stormCol || (this._stormCol = new this.THREE.Color());
+      grey.setRGB(0.35, 0.38, 0.44);
+      fogDay.lerp(grey, this.rain * 0.85);
+    }
     if (inWater) {
       this.fog.color.setRGB(0.05, 0.22, 0.35);
       this.fog.density = 0.055;
     } else {
       this.fog.color.copy(fogDay);
-      this.fog.density = 0.0075;
+      this.fog.density = 0.0075 + this.rain * 0.004;
+    }
+    if (this.flashT > 0) {
+      this.fog.color.lerp(this._flashCol || (this._flashCol = new this.THREE.Color(0.8, 0.85, 1)), this.flashT * 0.7);
     }
 
     // uniforms
     this.uniforms.uTime.value += dt;
     this.uniforms.uDay.value = dayAmt;
+    this.uniforms.uRain.value = this.rain;
     sharedUniforms.uTime.value += dt;
-    sharedUniforms.uDayFactor.value = Math.max(dayAmt, 0.08);
+    sharedUniforms.uDayFactor.value = Math.max(dayAmt, 0.08) * (1 - this.rain * 0.5);
     sharedUniforms.uSunColor.value.copy(this.sunColor);
 
     // sky dome follows camera horizontally (and vertically)
     this.mesh.position.copy(cameraPos);
+  }
+
+  _updateNether(dt, cameraPos) {
+    // fixed dim red lighting; no day cycle
+    this.sunDir.set(0.3, 0.8, 0.5).normalize();
+    this.sun.color.setRGB(1.0, 0.45, 0.3);
+    this.sunColor.setRGB(1.0, 0.45, 0.3);
+    this.sun.intensity = 0.55;
+
+    const focus = cameraPos;
+    this.sun.position.set(focus.x + 60, focus.y + 120, focus.z + 40);
+    this.sun.target.position.copy(focus);
+    this.sun.target.updateMatrixWorld();
+
+    this.hemi.intensity = 0.5;
+    this.hemi.color.setRGB(0.75, 0.22, 0.14);
+    this.hemi.groundColor.setRGB(0.15, 0.03, 0.02);
+    this.ambient.intensity = 0.3;
+    this.ambient.color.setRGB(0.45, 0.12, 0.08);
+
+    this.fog.color.setRGB(0.28, 0.05, 0.03);
+    this.fog.density = 0.016;
+
+    this.uniforms.uTime.value += dt;
+    this.uniforms.uDay.value = 1;
+    this.uniforms.uNether.value = 1;
+    sharedUniforms.uTime.value += dt;
+    sharedUniforms.uDayFactor.value = 0.85;
+    sharedUniforms.uSunColor.value.copy(this.sunColor);
+
+    this.mesh.position.copy(cameraPos);
+  }
+
+  /** Switch between overworld and nether appearance. */
+  setDimension(dim) {
+    if (dim === this.dim) return;
+    this.dim = dim;
+    this.uniforms.uNether.value = dim === 'nether' ? 1 : 0;
+    if (dim === 'overworld') {
+      // restore hemisphere ground color (nether mutates it)
+      this.hemi.groundColor.setRGB(0.353, 0.314, 0.251);
+      this.fog.density = 0.0075;
+      this.sun.shadow.autoUpdate = true;
+    } else {
+      this.sun.shadow.autoUpdate = false;
+    }
+  }
+
+  /** Rain/storm intensity 0..1. */
+  setRain(amount) {
+    this.rain = clamp01(amount);
+  }
+
+  /** Trigger a lightning flash (0..1 strength). */
+  flash(strength = 1) {
+    this.flashT = Math.max(this.flashT, clamp01(strength));
   }
 
   // approximate sky color for ambient probes / HUD

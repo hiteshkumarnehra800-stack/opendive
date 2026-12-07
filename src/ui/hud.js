@@ -36,10 +36,162 @@ export class HUD {
     this._itemNameTimer = null;
     this._toastTimer = null;
     this._hintTimer = setTimeout(() => this.hintEl?.classList.add('fading'), 14000);
+
+    this._buildVitals();
+    this._buildDeathScreen();
+  }
+
+  // ---------- vitals (hearts + air bubbles) ----------
+  _buildVitals() {
+    const wrap = document.createElement('div');
+    wrap.id = 'vitals';
+    wrap.className = 'hidden';
+    this.heartsEl = document.createElement('div');
+    this.heartsEl.className = 'hearts';
+    this.bubblesEl = document.createElement('div');
+    this.bubblesEl.className = 'bubbles';
+    wrap.appendChild(this.heartsEl);
+    wrap.appendChild(this.bubblesEl);
+    document.getElementById('hud').appendChild(wrap);
+    this.vitalsEl = wrap;
+
+    this._hearts = [];
+    for (let i = 0; i < 10; i++) {
+      const h = document.createElement('span');
+      h.className = 'heart';
+      h.innerHTML = '<span class="h-back">♥</span><span class="h-fill">♥</span>';
+      this.heartsEl.appendChild(h);
+      this._hearts.push(h);
+    }
+    this._bubbles = [];
+    for (let i = 0; i < 10; i++) {
+      const b = document.createElement('span');
+      b.className = 'bubble';
+      this.bubblesEl.appendChild(b);
+      this._bubbles.push(b);
+    }
+  }
+
+  updateVitals(health, maxHealth, air) {
+    if (!this.vitalsEl) return;
+    this.vitalsEl.classList.remove('hidden');
+    const hp = Math.max(0, health);
+    for (let i = 0; i < 10; i++) {
+      const need = i * 2 + 1; // hp for at least a half heart at i
+      const full = hp >= (i + 1) * 2;
+      const half = !full && hp >= need;
+      const el = this._hearts[i];
+      const fill = el.querySelector('.h-fill');
+      fill.style.width = full ? '100%' : half ? '50%' : '0%';
+      el.classList.toggle('empty', !full && !half);
+    }
+    const showBubbles = air < 10;
+    this.bubblesEl.classList.toggle('hidden', !showBubbles);
+    if (showBubbles) {
+      const n = Math.ceil(air);
+      for (let i = 0; i < 10; i++) {
+        this._bubbles[i].classList.toggle('empty', i >= n);
+      }
+    }
+  }
+
+  hideVitals() {
+    this.vitalsEl?.classList.add('hidden');
+  }
+
+  // ---------- death screen ----------
+  _buildDeathScreen() {
+    const el = document.createElement('div');
+    el.id = 'death-screen';
+    el.className = 'hidden';
+    el.innerHTML = `
+      <div class="death-box">
+        <h1>You died!</h1>
+        <p class="death-reason"></p>
+        <button class="btn primary" id="respawn-btn">Respawn</button>
+        <button class="btn" id="death-menu-btn">Title Screen</button>
+      </div>`;
+    document.body.appendChild(el);
+    this.deathEl = el;
+    this.deathReason = el.querySelector('.death-reason');
+  }
+
+  showDeath(reason, onRespawn, onMenu) {
+    this.deathReason.textContent = reason || '';
+    this.deathEl.classList.remove('hidden');
+    el_click(this.deathEl, '#respawn-btn', onRespawn);
+    el_click(this.deathEl, '#death-menu-btn', onMenu);
+    document.exitPointerLock?.();
+  }
+
+  hideDeath() {
+    this.deathEl?.classList.add('hidden');
+  }
+
+  // ---------- world select ----------
+  showWorldSelect({ worlds, activeId, onPlay, onCreate, onDelete }) {
+    let el = document.getElementById('world-select');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'world-select';
+      document.body.appendChild(el);
+    }
+    const list = worlds.map((w) => `
+      <div class="world-row ${w.id === activeId ? 'active' : ''}" data-id="${w.id}">
+        <div class="world-info">
+          <span class="world-name">${escapeHtml(w.name)}</span>
+          <span class="world-seed">Seed ${w.seed}</span>
+        </div>
+        <div class="world-actions">
+          <button class="btn small play">Play</button>
+          <button class="btn small del">✕</button>
+        </div>
+      </div>`).join('');
+
+    el.innerHTML = `
+      <div class="world-panel">
+        <h1>TerraForge</h1>
+        <h2>Select World</h2>
+        <div class="world-list">
+          ${list || '<div class="world-empty">No worlds yet — create one below.</div>'}
+        </div>
+        <div class="create-row">
+          <input id="world-name" maxlength="32" placeholder="World name" value="">
+          <input id="world-seed" maxlength="16" placeholder="Seed (optional)">
+          <button class="btn primary" id="create-world">Create New World</button>
+        </div>
+        <p class="world-tip">Build a 3-wide × 4-tall obsidian frame, light it with flint &amp; steel → the Nether.</p>
+      </div>`;
+    el.classList.remove('hidden');
+
+    el.querySelectorAll('.world-row').forEach((row) => {
+      const id = row.dataset.id;
+      row.querySelector('.play').addEventListener('click', () => onPlay?.(id));
+      row.querySelector('.del').addEventListener('click', () => onDelete?.(id));
+      row.addEventListener('dblclick', () => onPlay?.(id));
+    });
+    el.querySelector('#create-world').addEventListener('click', () => {
+      const name = el.querySelector('#world-name').value;
+      const seed = el.querySelector('#world-seed').value;
+      onCreate?.(name, seed);
+    });
+    el.querySelector('#world-seed').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') el.querySelector('#create-world').click();
+    });
+  }
+
+  hideWorldSelect() {
+    document.getElementById('world-select')?.classList.add('hidden');
   }
 
   show() {
     this.hud.classList.remove('hidden');
+    // re-arm the controls hint each time the HUD (re)appears
+    if (this.hintEl) {
+      this.hintEl.classList.remove('fading');
+      clearTimeout(this._hintTimer);
+      this._hintTimer = setTimeout(() => this.hintEl.classList.add('fading'), 14000);
+    }
   }
 
   setActiveSlot(i) {
@@ -100,11 +252,11 @@ export class HUD {
     }, 1600);
   }
 
-  toast(msg) {
+  toast(msg, duration = 1500) {
     this.toastEl.textContent = msg;
     this.toastEl.classList.remove('fading', 'hidden');
     clearTimeout(this._toastTimer);
-    this._toastTimer = setTimeout(() => this.toastEl.classList.add('fading'), 1500);
+    this._toastTimer = setTimeout(() => this.toastEl.classList.add('fading'), duration);
   }
 
   toggleDebug(text) {
@@ -188,4 +340,15 @@ export class HUD {
       this.invHotbar.appendChild(cell);
     }
   }
+}
+
+function el_click(root, sel, fn) {
+  const b = root.querySelector(sel);
+  if (b) b.onclick = fn; // assignment replaces any previous handler
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
 }

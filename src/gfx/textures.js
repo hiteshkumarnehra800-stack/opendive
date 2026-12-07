@@ -719,6 +719,221 @@ function paintDandelion(buf) {
   }
 }
 
+// ---- Nether & items ----
+
+function paintNetherrack(buf) {
+  for (let y = 0; y < CONTENT; y++) {
+    for (let x = 0; x < CONTENT; x++) {
+      const n = nz.fbm2(x * 0.05, y * 0.05, 5);
+      const n2 = nz.noise2(x * 0.35, y * 0.35);
+      const pits = 1 - Math.abs(nz.fbm2(x * 0.08 + 20, y * 0.08, 4));
+      let r = 128 + n * 40 + n2 * 18;
+      let g = 44 + n * 22 + n2 * 10;
+      let b = 38 + n * 20 + n2 * 9;
+      let height = 0.5 + n * 0.3 + n2 * 0.1;
+      if (pits > 0.88) { r -= 45; g -= 18; b -= 14; height -= 0.2; }
+      buf.px(x, y, clamp255(r), clamp255(g), clamp255(b), 255, height, 0.95);
+    }
+  }
+}
+
+function paintLava(buf) {
+  for (let y = 0; y < CONTENT; y++) {
+    for (let x = 0; x < CONTENT; x++) {
+      const flow = nz.fbm2(x * 0.03, y * 0.03 + Math.sin(x * 0.04) * 0.6, 5);
+      const hot = nz.fbm2(x * 0.07 + 60, y * 0.07, 4);
+      let r = 235 + flow * 20;
+      let g = 90 + flow * 70 + hot * 50;
+      let b = 10 + flow * 20 + hot * 30;
+      if (hot > 0.4) { g += 60; r += 15; } // yellow-white hot veins
+      if (flow < -0.35) { r *= 0.75; g *= 0.55; b *= 0.7; } // dark crust
+      buf.px(x, y, clamp255(r), clamp255(g), clamp255(b), 255, 0.5 + flow * 0.3, 0.55, 0.0);
+    }
+  }
+}
+
+function paintGlowstone(buf) {
+  for (let y = 0; y < CONTENT; y++) {
+    for (let x = 0; x < CONTENT; x++) {
+      const n = nz.fbm2(x * 0.06, y * 0.06, 5);
+      const crystal = Math.abs(nz.noise2(x * 0.3, y * 0.3));
+      const hot = nz.fbm2(x * 0.1 + 9, y * 0.1, 4);
+      let r = 220 + n * 30;
+      let g = 170 + n * 50 + crystal * 30;
+      let b = 70 + n * 40;
+      if (crystal > 0.6) { r += 25; g += 40; b += 50; } // sparkle facets
+      if (hot > 0.35) { r = 255; g = 235; b = 140; }
+      let height = 0.5 + n * 0.3 + crystal * 0.2;
+      buf.px(x, y, clamp255(r), clamp255(g), clamp255(b), 255, height, 0.4, 0.0);
+    }
+  }
+}
+
+function paintSoulSand(buf) {
+  for (let y = 0; y < CONTENT; y++) {
+    for (let x = 0; x < CONTENT; x++) {
+      const n = nz.fbm2(x * 0.05, y * 0.05, 5);
+      const n2 = nz.noise2(x * 0.4, y * 0.4);
+      let r = 148 + n * 30 + n2 * 14;
+      let g = 112 + n * 24 + n2 * 12;
+      let b = 82 + n * 18 + n2 * 10;
+      let height = 0.5 + n * 0.25;
+      // faint pressed faces
+      const face = nz.fbm2(x * 0.02 + 7, y * 0.02 + 7, 3);
+      if (face > 0.4) { r -= 30; g -= 24; b -= 16; height -= 0.12; }
+      buf.px(x, y, clamp255(r), clamp255(g), clamp255(b), 255, height, 0.96);
+    }
+  }
+}
+
+function paintBasalt(buf) {
+  for (let y = 0; y < CONTENT; y++) {
+    for (let x = 0; x < CONTENT; x++) {
+      const col = Math.sin(x * 0.22) * 0.5 + 0.5;
+      const n = nz.fbm2(x * 0.08, y * 0.04, 4);
+      const grain = nz.noise2(x * 0.5, y * 0.5);
+      let v = 58 + col * 26 + n * 22 + grain * 12;
+      let r = v * 0.95, g = v * 0.97, b = v * 1.05;
+      // column cracks
+      const crack = Math.abs(Math.sin(x * 0.22 + 1.57));
+      if (crack < 0.12) { r *= 0.55; g *= 0.55; b *= 0.6; }
+      buf.px(x, y, clamp255(r), clamp255(g), clamp255(b), 255, 0.5 + col * 0.25, 0.9);
+    }
+  }
+}
+
+function paintNetherBrick(buf) {
+  const bh = 32, bw = 64, mortar = 4;
+  const rnd = makeRand(6161);
+  const tints = [];
+  for (let i = 0; i < 30; i++) tints.push([(rnd() - 0.5) * 18, (rnd() - 0.5) * 10, (rnd() - 0.5) * 8]);
+  for (let y = 0; y < CONTENT; y++) {
+    const row = Math.floor(y / bh);
+    const offset = (row % 2) * (bw / 2);
+    const inRow = y % bh;
+    for (let x = 0; x < CONTENT; x++) {
+      const xr = (x + offset) % bw;
+      const grain = nz.noise2(x * 0.5, y * 0.5);
+      if (xr >= mortar && inRow >= mortar) {
+        const bi = (Math.floor((x + offset) / bw) + row * 7) % 30;
+        const t = tints[bi];
+        let r = 54 + t[0] + grain * 14;
+        let g = 20 + t[1] + grain * 8;
+        let b = 26 + t[2] + grain * 10;
+        const ex = Math.min(xr - mortar, bw - 1 - xr);
+        const ey = Math.min(inRow - mortar, bh - 1 - inRow);
+        const edge = Math.min(ex, ey);
+        if (edge < 3) { const k = 1 - edge / 3; r -= 18 * k; g -= 8 * k; b -= 10 * k; }
+        buf.px(x, y, clamp255(r), clamp255(g), clamp255(b), 255, 0.56 + grain * 0.1, 0.85);
+      } else {
+        buf.px(x, y, 30 + grain * 8, 14 + grain * 5, 18 + grain * 6, 255, 0.34, 0.95);
+      }
+    }
+  }
+}
+
+function paintNetherWart(buf) {
+  // clustered red bulbs on short stalks (plant, transparent background)
+  const rnd = makeRand(7171);
+  for (let i = 0; i < 5; i++) {
+    const cx = 60 + rnd() * 120;
+    const cy = 120 + rnd() * 70;
+    const rad = 26 + rnd() * 34;
+    for (let y = Math.floor(cy - rad); y <= cy + rad; y++) {
+      for (let x = Math.floor(cx - rad); x <= cx + rad; x++) {
+        const d = Math.hypot(x - cx, y - cy);
+        const wob = 0.8 + 0.25 * nz.noise2(x * 0.1 + i * 5, y * 0.1);
+        if (d > rad * wob) continue;
+        const k = 1 - d / (rad * wob);
+        const n = nz.noise2(x * 0.5, y * 0.5);
+        let r = 150 + k * 80 + n * 25;
+        let g = 30 + k * 40 + n * 15;
+        let b = 40 + k * 30 + n * 12;
+        if (k > 0.75) { r += 40; g += 30; }
+        buf.px(x, y, clamp255(r), clamp255(g), clamp255(b), 255, 0.5 + k * 0.3, 0.75);
+      }
+    }
+  }
+  // stalks
+  for (let i = 0; i < 6; i++) {
+    const x0 = 70 + rnd() * 100;
+    for (let y = CONTENT - 4; y > 150; y--) {
+      buf.px(Math.round(x0 + Math.sin(y * 0.1 + i) * 3), y, 120, 40, 50, 255, 0.5, 0.8);
+    }
+  }
+}
+
+function paintQuartzOre(buf) {
+  // netherrack base with pale quartz crystals
+  paintNetherrack(buf);
+  const rnd = makeRand(8181);
+  const blobs = 5 + Math.floor(rnd() * 3);
+  for (let i = 0; i < blobs; i++) {
+    const cx = rnd() * CONTENT, cy = rnd() * CONTENT;
+    const rad = 14 + rnd() * 20;
+    for (let y = Math.floor(cy - rad - 3); y <= cy + rad + 3; y++) {
+      for (let x = Math.floor(cx - rad - 3); x <= cx + rad + 3; x++) {
+        const ang = Math.atan2(y - cy, x - cx);
+        const wob = 0.7 + 0.4 * Math.abs(nz.noise2(Math.cos(ang) * 3 + i * 7, Math.sin(ang) * 3));
+        const d = Math.hypot(x - cx, y - cy);
+        if (d > rad * wob) continue;
+        const k = 1 - d / (rad * wob);
+        const shard = nz.noise2(x * 0.9, y * 0.9);
+        let r = 225 + k * 30, g = 220 + k * 30, b = 205 + k * 35;
+        if (shard > 0.4) { r = 255; g = 250; b = 235; }
+        buf.px(x, y, clamp255(r), clamp255(g), clamp255(b), 255, 0.55 + k * 0.3, 0.35, 0.15);
+      }
+    }
+  }
+}
+
+function paintPortal(buf) {
+  // swirling violet curtain with transparency
+  for (let y = 0; y < CONTENT; y++) {
+    for (let x = 0; x < CONTENT; x++) {
+      const swirl = nz.fbm2(x * 0.04 + Math.sin(y * 0.05) * 1.5, y * 0.04, 5);
+      const fine = nz.noise2(x * 0.3, y * 0.3);
+      const bright = 0.55 + swirl * 0.45 + fine * 0.2;
+      let r = 120 + bright * 135;
+      let g = 40 + bright * 90;
+      let b = 220 + bright * 35;
+      // alpha: mostly translucent, denser swirls
+      const a = clamp255(90 + bright * 150);
+      buf.px(x, y, clamp255(r), clamp255(g), clamp255(b), a, 0.5 + swirl * 0.3, 0.2, 0.0);
+    }
+  }
+}
+
+function paintFlintSteel(buf) {
+  // simple icon: steel C-shape + flint shard on transparent bg
+  for (let y = 0; y < CONTENT; y++) {
+    for (let x = 0; x < CONTENT; x++) {
+      buf.px(x, y, 0, 0, 0, 0, 0.5, 0.9);
+    }
+  }
+  // steel striker arc
+  for (let a = -0.4; a < 3.6; a += 0.01) {
+    const cx = 130, cy = 120, rad = 62;
+    const px = Math.round(cx + Math.cos(a) * rad);
+    const py = Math.round(cy + Math.sin(a) * rad * 0.8);
+    for (let w = -7; w <= 7; w++) {
+      const nx = Math.round(px + Math.cos(a + 1.57) * w * 0.2);
+      const ny = Math.round(py + Math.sin(a + 1.57) * w * 0.2);
+      const shade = 160 + (7 - Math.abs(w)) * 12;
+      buf.px(nx, ny, shade, shade + 6, shade + 12, 255, 0.6, 0.35, 0.85);
+    }
+  }
+  // flint shard
+  for (let y = 70; y < 150; y++) {
+    for (let x = 40; x < 95; x++) {
+      const inShard = (x - 40) / 55 + (y - 70) / 80 < 1.0 && y - 70 < 60 && x - 40 > (y - 70) * 0.3;
+      if (!inShard) continue;
+      const n = nz.noise2(x * 0.5, y * 0.5);
+      buf.px(x, y, 55 + n * 25, 52 + n * 22, 58 + n * 25, 255, 0.55, 0.6, 0.1);
+    }
+  }
+}
+
 function paintDeadBush(buf) {
   const rnd = makeRand(4321);
   function branch(x, y, ang, len, depth) {
@@ -777,6 +992,16 @@ const PAINTERS = {
   [TILE.SNOW_SIDE]: (b) => paintSnow(b, true),
   [TILE.STONE_BRICK]: paintStoneBrick,
   [TILE.DEAD_BUSH]: paintDeadBush,
+  [TILE.NETHERRACK]: paintNetherrack,
+  [TILE.LAVA]: paintLava,
+  [TILE.GLOWSTONE]: paintGlowstone,
+  [TILE.SOUL_SAND]: paintSoulSand,
+  [TILE.BASALT]: paintBasalt,
+  [TILE.NETHER_BRICK]: paintNetherBrick,
+  [TILE.NETHER_WART]: paintNetherWart,
+  [TILE.QUARTZ_ORE]: paintQuartzOre,
+  [TILE.PORTAL]: paintPortal,
+  [TILE.FLINT_STEEL]: paintFlintSteel,
 };
 
 export function uvRect(tile) {

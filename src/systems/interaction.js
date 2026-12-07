@@ -67,9 +67,105 @@ export class Interaction {
     // callbacks
     this.onMineComplete = null; // (blockId, x, y, z) => void
     this.onPlace = null;        // (blockId, x, y, z) => bool
+    this.onIgnite = null;       // (x, y, z) => void  — portal ignited
+
+    this.mobs = null;           // set by main: MobSystem (attack priority)
+    this.heldBlock = null;
+    this._attackCd = 0;
+    this._igniteCd = 0;
+  }
+
+  /** Fill a validated rectangular frame with the portal curtain. */
+  tryIgnite(hit) {
+    if (!hit || hit.id !== BLOCK.OBSIDIAN) return false;
+    // frame plane is perpendicular to the clicked face; top/bottom clicks try both
+    const axes = [];
+    if (hit.nz !== 0) axes.push('z');
+    else if (hit.nx !== 0) axes.push('x');
+    else { axes.push('z'); axes.push('x'); }
+    for (const axis of axes) {
+      const cells = this._findFrameOpening(hit, axis);
+      if (cells) {
+        for (const c of cells) {
+          this.world.setBlock(c[0], c[1], c[2], BLOCK.PORTAL);
+        }
+        this.onIgnite?.(cells[0][0], cells[0][1], cells[0][2]);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Search for a 3–5 × 4–6 opening of air ringed by obsidian in the plane
+   * through the clicked obsidian block. Returns interior cells or null.
+   */
+  _findFrameOpening(hit, axis) {
+    // in-plane axes: axis='z' → u=x, v=y; axis='x' → u=z, v=y
+    const u0 = axis === 'z' ? hit.x : hit.z;
+    const v0 = hit.y;
+    const plane = axis === 'z' ? hit.z : hit.x;
+
+    const setCoord = (u, v) => (axis === 'z' ? [u, v, plane] : [plane, v, u]);
+
+    for (let w = 3; w <= 5; w++) {
+      for (let h = 4; h <= 6; h++) {
+        // anchor interior so the clicked obsidian sits on the ring
+        const anchors = [];
+        // clicked = left pillar
+        anchors.push({ uA: u0 + 1, vB: null });        // vB ranges below
+        // clicked = right pillar
+        anchors.push({ uA: u0 - w, vB: null });
+        // clicked = bottom
+        anchors.push({ uA: null, vB: v0 + 1 });
+        // clicked = top
+        anchors.push({ uA: null, vB: v0 - h });
+
+        for (const a of anchors) {
+          const uAs = a.uA !== null ? [a.uA] : range(u0 - (w - 1), u0);
+          const vBs = a.vB !== null ? [a.vB] : range(v0 - (h - 1), v0);
+          for (const uA of uAs) {
+            for (const vB of vBs) {
+              const cells = this._checkFrame(uA, vB, w, h, setCoord);
+              if (cells) return cells;
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  _checkFrame(uA, vB, w, h, setCoord) {
+    // interior: all AIR
+    const interior = [];
+    for (let du = 0; du < w; du++) {
+      for (let dv = 0; dv < h; dv++) {
+        const [x, y, z] = setCoord(uA + du, vB + dv);
+        if (y < 1 || y > 120) return null;
+        const id = this.world.getBlock(x, y, z);
+        if (id !== BLOCK.AIR) return null;
+        interior.push([x, y, z]);
+      }
+    }
+    // ring: all OBSIDIAN
+    for (let du = -1; du <= w; du++) {
+      for (const dv of [-1, h]) {
+        const [x, y, z] = setCoord(uA + du, vB + dv);
+        if (this.world.getBlock(x, y, z) !== BLOCK.OBSIDIAN) return null;
+      }
+    }
+    for (let dv = 0; dv < h; dv++) {
+      for (const du of [-1, w]) {
+        const [x, y, z] = setCoord(uA + du, vB + dv);
+        if (this.world.getBlock(x, y, z) !== BLOCK.OBSIDIAN) return null;
+      }
+    }
+    return interior;
   }
 
   setHeldBlock(blockId) {
+    this.heldBlock = blockId;
     if (this.viewModelBlock === blockId) return;
     this.viewModelBlock = blockId;
     if (this.viewModel) {
@@ -135,6 +231,9 @@ export class Interaction {
   update(dt, lookDir) {
     const THREE = this.THREE;
     this.cooldown = Math.max(0, this.cooldown - dt);
+    this._attackCd = Math.max(0, this._attackCd - dt);
+    this._igniteCd = Math.max(0, this._igniteCd - dt);
+    const rmbEdge = this.input.consumeMouseButton(2);
 
     // --- raycast target ---
     const o = this.camera.position;
@@ -148,8 +247,42 @@ export class Interaction {
       this.outline.visible = false;
     }
 
+    // --- melee attack priority (LMB vs mobs) ---
+    let attacked = false;
+    if (this.mobs && this.input.isDown(0) && this.input.locked && this._attackCd <= 0) {
+      const maxDist = hit ? hit.dist + 0.7 : 3.4;
+      const res = this.mobs.attackFrom(this.camera, 3, maxDist);
+      if (res) {
+        attacked = true;
+        this._attackCd = 0.55;
+        this.swingArm();
+        this.sfx.hurt();
+        if (this.particles && res.pos) {
+          this.particles.burst(res.pos.x, res.pos.y + 1, res.pos.z, BLOCK.NETHERRACK, 8);
+        }
+      }
+    }
+
+    // --- flint & steel: ignite a portal frame ---
+    const heldId = this.heldBlock;
+    const heldDef = heldId != null ? BLOCK_DEFS[heldId] : null;
+    if (heldId === BLOCK.FLINT_STEEL && rmbEdge && this.input.locked &&
+        this.cooldown <= 0 && this._igniteCd <= 0) {
+      if (hit && this.tryIgnite(hit)) {
+        this.cooldown = 0.6;
+        this._igniteCd = 0.6;
+        this.swingArm();
+        this.sfx.portal();
+      } else {
+        this.cooldown = 0.35;
+        this._igniteCd = 0.35;
+        this.sfx.deny();
+        this.swingArm();
+      }
+    }
+
     // --- mining ---
-    const mining = this.input.isDown(0) && !!hit && this.input.locked;
+    const mining = !attacked && this.input.isDown(0) && !!hit && this.input.locked;
     if (mining) {
       const same = this.mineTarget &&
         this.mineTarget.x === hit.x && this.mineTarget.y === hit.y && this.mineTarget.z === hit.z;
@@ -199,8 +332,9 @@ export class Interaction {
       this.crack.visible = false;
     }
 
-    // --- placing ---
-    if (this.input.isDown(2) && hit && this.input.locked && this.cooldown <= 0) {
+    // --- placing (blocks only — items like flint & steel have their own use) ---
+    const canPlace = heldDef && (heldDef.kind === 'block' || heldDef.kind === 'plant');
+    if (canPlace && this.input.isDown(2) && hit && this.input.locked && this.cooldown <= 0) {
       const px = hit.x + hit.nx;
       const py = hit.y + hit.ny;
       const pz = hit.z + hit.nz;
@@ -245,4 +379,10 @@ export class Interaction {
   wouldIntersectPlayer(x, y, z, player) {
     return player.intersectsBlock(x, y, z);
   }
+}
+
+function range(a, b) {
+  const r = [];
+  for (let i = a; i <= b; i++) r.push(i);
+  return r;
 }

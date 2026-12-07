@@ -126,4 +126,124 @@ export class Sfx {
   pickup() {
     this._thud({ freq: 620, dur: 0.07, gain: 0.14, type: 'triangle', endFreq: 980 });
   }
+
+  hurt() {
+    this._thud({ freq: 340, dur: 0.16, gain: 0.28, type: 'square', endFreq: 160 });
+    this._noise({ dur: 0.12, freq: 1200, q: 0.7, gain: 0.1, type: 'bandpass', sweep: -600 });
+  }
+
+  zombie(vol = 0.5) {
+    if (!this.ensure()) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 500;
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(95, t);
+    osc.frequency.linearRampToValueAtTime(62, t + 0.55);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.16 * vol, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+    // growl wobble
+    const lfo = ctx.createOscillator();
+    const lfoG = ctx.createGain();
+    lfo.frequency.value = 11;
+    lfoG.gain.value = 14;
+    lfo.connect(lfoG).connect(osc.frequency);
+    osc.connect(lp).connect(g).connect(this.master);
+    osc.start(t); lfo.start(t);
+    osc.stop(t + 0.75); lfo.stop(t + 0.75);
+  }
+
+  thunder(vol = 0.7) {
+    if (!this.ensure()) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    // crack
+    this._noise({ dur: 0.18, freq: 2600, q: 0.3, gain: 0.3 * vol, type: 'highpass' });
+    // rolling rumble
+    const dur = 1.8 + Math.random();
+    const buf = this._getNoiseBuffer(dur);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(420, t);
+    lp.frequency.linearRampToValueAtTime(120, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.5 * vol, t + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(lp).connect(g).connect(this.master);
+    src.start(t);
+    src.stop(t + dur);
+  }
+
+  setRain(on, intensity = 1) {
+    if (this._rainOn === on && this._rainI === intensity) return;
+    this._rainOn = on;
+    this._rainI = intensity;
+    if (!this.ensure()) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    if (on) {
+      if (!this._rainSrc) {
+        const buf = this._getNoiseBuffer(2);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 1500;
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 500;
+        const g = ctx.createGain();
+        g.gain.value = 0.0001;
+        src.connect(hp).connect(lp).connect(g).connect(this.master);
+        src.start();
+        this._rainSrc = src;
+        this._rainGain = g;
+      }
+      this._rainGain.gain.setTargetAtTime(0.09 * intensity, t, 0.6);
+    } else if (this._rainGain) {
+      this._rainGain.gain.setTargetAtTime(0.0001, t, 0.8);
+    }
+  }
+
+  portal() {
+    if (!this.ensure()) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(180, t);
+    osc.frequency.exponentialRampToValueAtTime(900, t + 0.7);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.2, t + 0.15);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 700;
+    bp.Q.value = 1.5;
+    osc.connect(bp).connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + 1.2);
+    this._noise({ dur: 0.9, freq: 900, q: 0.8, gain: 0.12, type: 'bandpass', sweep: 2400 });
+  }
+
+  _getNoiseBuffer(dur) {
+    if (this._nbCache && this._nbCache.duration === dur) return this._nbCache;
+    const ctx = this.ctx;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    this._nbCache = buf;
+    return buf;
+  }
 }

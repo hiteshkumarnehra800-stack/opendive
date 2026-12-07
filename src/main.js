@@ -8,17 +8,23 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 
-import { BLOCK, BLOCK_DEFS, isPlant, placeRule } from './core/blocks.js';
+import { BLOCK, BLOCK_DEFS, placeRule } from './core/blocks.js';
 import { Input } from './core/input.js';
-import { World, CHUNK_SIZE, CHUNK_HEIGHT } from './world/world.js';
-import { SEA_LEVEL, findSpawn } from './world/generator.js';
+import { World, DIM, CHUNK_SIZE } from './world/world.js';
+import { findSpawn } from './world/generator.js';
+import { loadMeta, createWorld, selectWorld, deleteWorld } from './world/store.js';
 import { buildChunkGeometry } from './world/mesher.js';
 import { buildAtlases } from './gfx/textures.js';
-import { createTerrainMaterial, createWaterMaterial, createEnvironment, sharedUniforms } from './gfx/materials.js';
+import {
+  createTerrainMaterial, createWaterMaterial, createGlowMaterial,
+  createPortalMaterial, createEnvironment, sharedUniforms,
+} from './gfx/materials.js';
 import { SkySystem } from './gfx/sky.js';
 import { Player } from './entities/player.js';
 import { Particles } from './entities/particles.js';
+import { MobSystem } from './entities/mobs.js';
 import { Interaction } from './systems/interaction.js';
+import { WeatherSystem } from './systems/weather.js';
 import { HUD } from './ui/hud.js';
 import { Sfx } from './audio/sfx.js';
 
@@ -106,39 +112,59 @@ async function boot() {
 
   // --- textures ---
   const maps = buildAtlases(THREE);
-  setProgress(0.35, 'Building world…');
+  setProgress(0.35, 'Preparing engine…');
   await nextFrame();
 
-  // --- world ---
-  const seed = pickSeed();
-  const world = new World(seed);
-
-  // spawn
-  const spawn = findSpawn(world.gen);
-  const player = new Player(world, camera);
-  player.setPosition(spawn.x, spawn.y, spawn.z);
-  player.spawn = { ...player.pos };
-
-  // --- materials / sky ---
+  // --- materials / sky (world-independent) ---
   const terrainMat = createTerrainMaterial(THREE, maps);
   const waterMat = createWaterMaterial(THREE, maps);
+  const glowMat = createGlowMaterial(THREE, maps);
+  const portalMat = createPortalMaterial(THREE, maps, sharedUniforms);
   const sky = new SkySystem(THREE, scene, renderer);
   scene.environment = createEnvironment(THREE, renderer);
 
+  // --- UI / input ---
+  const hud = new HUD({ icons: maps.icons });
+  const input = new Input(canvas);
+  const sfx = new Sfx();
+  const particles = new Particles(THREE, scene, maps.tileAvg);
+  const weather = new WeatherSystem(scene);
+  weather.onStateChange = (s) => {
+    if (s === 'rain') hud.toast('Rain begins…', 2200);
+    else if (s === 'storm') hud.toast('A storm is brewing…', 2200);
+    else if (s === 'clear') hud.toast('The sky clears up', 2200);
+  };
+
+  // --- world state (set per selected world) ---
+  let world = null;
+  let player = null;
+  let mobs = null;
+  let gameStarted = false;
+  let deathShown = false;
+  let travelCd = 0;
+  let portalCheckT = 0;
+
   // --- chunk meshes ---
-  const chunkMeshes = new Map(); // key -> { solid?, water? }
+  const chunkMeshes = new Map(); // key -> { solid?, glow?, water?, portal? }
   const meshQueue = [];
+  const MESH_KEYS = ['solid', 'glow', 'water', 'portal'];
 
   function disposeChunkMesh(key) {
     const entry = chunkMeshes.get(key);
     if (!entry) return;
-    for (const m of [entry.solid, entry.water]) {
+    for (const k of MESH_KEYS) {
+      const m = entry[k];
       if (m) {
         scene.remove(m);
         m.geometry.dispose();
       }
     }
     chunkMeshes.delete(key);
+  }
+
+  function disposeAllMeshes() {
+    for (const key of [...chunkMeshes.keys()]) disposeChunkMesh(key);
+    meshQueue.length = 0;
   }
 
   // Rebuild meshes affected by an edit immediately (feels instant).
@@ -153,7 +179,6 @@ async function boot() {
     }
     for (const key of keys) {
       world.dirty.delete(key);
-      // drop from pending queue to avoid duplicate work
       for (let i = meshQueue.length - 1; i >= 0; i--) {
         if (meshQueue[i].key === key) meshQueue.splice(i, 1);
       }
@@ -165,11 +190,11 @@ async function boot() {
     const [cx, cz] = key.split(',').map(Number);
     const old = chunkMeshes.get(key);
     if (old) {
-      for (const m of [old.solid, old.water]) {
-        if (m) { scene.remove(m); m.geometry.dispose(); }
+      for (const k of MESH_KEYS) {
+        if (old[k]) { scene.remove(old[k]); old[k].geometry.dispose(); }
       }
     }
-    const { solid, water } = buildChunkGeometry(world, cx, cz, THREE);
+    const { solid, glow, water, portal } = buildChunkGeometry(world, cx, cz, THREE);
     const entry = {};
     if (solid) {
       const mesh = new THREE.Mesh(solid, terrainMat);
@@ -177,6 +202,13 @@ async function boot() {
       mesh.receiveShadow = true;
       scene.add(mesh);
       entry.solid = mesh;
+    }
+    if (glow) {
+      const mesh = new THREE.Mesh(glow, glowMat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      entry.glow = mesh;
     }
     if (water) {
       const mesh = new THREE.Mesh(water, waterMat);
@@ -186,10 +218,19 @@ async function boot() {
       scene.add(mesh);
       entry.water = mesh;
     }
+    if (portal) {
+      const mesh = new THREE.Mesh(portal, portalMat);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.renderOrder = 11;
+      scene.add(mesh);
+      entry.portal = mesh;
+    }
     chunkMeshes.set(key, entry);
   }
 
   function refreshQueue() {
+    if (!world || !player) return;
     const pcx = Math.floor(player.pos.x / CHUNK_SIZE);
     const pcz = Math.floor(player.pos.z / CHUNK_SIZE);
     const wanted = new Set();
@@ -207,64 +248,239 @@ async function boot() {
         }
       }
     }
-    // dirty flags are cleared when a chunk mesh is actually rebuilt
-    // remove far meshes
     for (const key of [...chunkMeshes.keys()]) {
       if (!wanted.has(key)) disposeChunkMesh(key);
     }
     meshQueue.sort((a, b) => a.dist - b.dist);
   }
 
-  // --- pre-generate spawn area with progress ---
-  const preRadius = 4;
-  const pcx = Math.floor(spawn.x / CHUNK_SIZE);
-  const pcz = Math.floor(spawn.z / CHUNK_SIZE);
-  const preList = [];
-  for (let dz = -preRadius; dz <= preRadius; dz++) {
-    for (let dx = -preRadius; dx <= preRadius; dx++) {
-      if (dx * dx + dz * dz > preRadius * preRadius + 1) continue;
-      preList.push([pcx + dx, pcz + dz]);
+  // Generate + mesh a radius of chunks around (x,z) with progress UI.
+  async function pregenAndMesh(x, z, radius, label) {
+    const pcx = Math.floor(x / CHUNK_SIZE);
+    const pcz = Math.floor(z / CHUNK_SIZE);
+    const list = [];
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        if (dx * dx + dz * dz > radius * radius + 1) continue;
+        list.push([pcx + dx, pcz + dz]);
+      }
     }
-  }
-  for (let i = 0; i < preList.length; i++) {
-    world.getChunk(preList[i][0], preList[i][1]);
-    if (i % 6 === 5) {
-      setProgress(0.35 + 0.4 * (i / preList.length), 'Generating terrain…');
-      await nextFrame();
+    loadingEl.classList.remove('hidden');
+    for (let i = 0; i < list.length; i++) {
+      world.getChunk(list[i][0], list[i][1]);
+      if (i % 6 === 5) {
+        setProgress(0.1 + 0.55 * (i / list.length), label || 'Generating terrain…');
+        await nextFrame();
+      }
     }
-  }
-
-  // pre-mesh a few
-  for (let i = 0; i < preList.length; i++) {
-    buildChunkMesh(world.key(preList[i][0], preList[i][1]));
-    if (i % 5 === 4) {
-      setProgress(0.75 + 0.22 * (i / preList.length), 'Building meshes…');
-      await nextFrame();
+    for (let i = 0; i < list.length; i++) {
+      const key = world.key(list[i][0], list[i][1]);
+      buildChunkMesh(key);
+      world.dirty.delete(key);
+      if (i % 5 === 4) {
+        setProgress(0.65 + 0.35 * (i / list.length), 'Building meshes…');
+        await nextFrame();
+      }
     }
+    setProgress(1, 'Ready');
+    loadingEl.classList.add('hidden');
   }
 
-  setProgress(1, 'Ready');
-  await nextFrame();
-  loadingEl.classList.add('hidden');
-  overlayEl.style.display = 'flex';
+  // ---------------------------------------------------------------------------
+  // Dimensions & portal travel
+  // ---------------------------------------------------------------------------
 
-  // --- UI / input ---
-  const hud = new HUD({ icons: maps.icons });
-  const input = new Input(canvas);
-  const sfx = new Sfx();
-  const particles = new Particles(THREE, scene, maps.tileAvg);
+  // Build a safe arrival platform + lit portal frame at (x,z) in the target dim.
+  function buildArrival(dim, x, z) {
+    // find a standing Y
+    let fy = null;
+    if (dim === DIM.NETHER) {
+      for (let y = 70; y >= 14; y--) {
+        const id = world.getBlock(x, y, z);
+        const def = BLOCK_DEFS[id];
+        if (!def || def.kind !== 'block' || def.hardness < 0) continue;
+        const a1 = world.getBlock(x, y + 1, z);
+        const a2 = world.getBlock(x, y + 2, z);
+        if (a1 === BLOCK.AIR && a2 === BLOCK.AIR) { fy = y + 1; break; }
+      }
+      if (fy == null) fy = 40;
+    } else {
+      fy = world.surfaceY(x, z) + 1;
+      if (fy < 3) fy = 40;
+      // don't build the platform under water — rise above the surface
+      let guard = 0;
+      while (guard++ < 40) {
+        const below = world.getBlock(x, fy - 1, z);
+        const def = BLOCK_DEFS[below];
+        if (def && def.kind === 'fluid') fy++;
+        else break;
+      }
+    }
 
+    const platformMat = dim === DIM.NETHER ? BLOCK.NETHER_BRICK : BLOCK.COBBLE;
+    // platform 5×5 (covers frame base + standing area)
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dz = -2; dz <= 3; dz++) {
+        world.setBlock(x + dx, fy - 1, z + dz, platformMat);
+      }
+    }
+    // clear standing space
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        world.setBlock(x + dx, fy, z + dz, BLOCK.AIR);
+        world.setBlock(x + dx, fy + 1, z + dz, BLOCK.AIR);
+      }
+    }
+
+    // obsidian frame: interior 3 wide × 4 tall at z+2, portal pre-lit
+    const fz = z + 2;
+    // ring: bottom & top rows
+    for (let dx = -1; dx <= 1; dx++) {
+      world.setBlock(x + dx, fy - 1, fz, BLOCK.OBSIDIAN);
+      world.setBlock(x + dx, fy + 4, fz, BLOCK.OBSIDIAN);
+    }
+    // ring: side pillars
+    for (let dy = 0; dy <= 3; dy++) {
+      world.setBlock(x - 2, fy + dy, fz, BLOCK.OBSIDIAN);
+      world.setBlock(x + 2, fy + dy, fz, BLOCK.OBSIDIAN);
+    }
+    // interior curtain
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = 0; dy <= 3; dy++) {
+        world.setBlock(x + dx, fy + dy, fz, BLOCK.PORTAL);
+      }
+    }
+
+    return { x: x + 0.5, y: fy, z: z + 0.5 };
+  }
+
+  async function switchDimension(dim, opts = {}) {
+    if (!world || world.dimension === dim) return;
+    disposeAllMeshes();
+    world.setDimension(dim);
+    sky.setDimension(dim);
+    weather.suspended = dim === DIM.NETHER;
+
+    if (opts.pos) {
+      // explicit destination (respawn) — no arrival construction
+      player.setPosition(opts.pos.x, opts.pos.y, opts.pos.z);
+      player.fallStart = null;
+    } else {
+      const px = Math.floor(player.pos.x);
+      const pz = Math.floor(player.pos.z);
+      const arrival = buildArrival(dim, px, pz);
+      player.setPosition(arrival.x, arrival.y, arrival.z);
+      player.fallStart = null;
+    }
+    player.vel.x = player.vel.y = player.vel.z = 0;
+
+    const dest = { x: player.pos.x, z: player.pos.z };
+    await pregenAndMesh(dest.x, dest.z, 4,
+      dim === DIM.NETHER ? 'Entering the Nether…' : 'Returning to the Overworld…');
+
+    mobs?.clearNear(player.pos, 24);
+    world.scheduleSave();
+    refreshQueue();
+  }
+
+  async function tryTravel() {
+    if (travelCd > 0 || !world || !player || deathShown) return;
+    travelCd = 4;
+    const target = world.dimension === DIM.NETHER ? DIM.OVERWORLD : DIM.NETHER;
+    sfx.portal();
+    hud.toast(target === DIM.NETHER ? 'Entering the Nether…' : 'Returning to the Overworld…', 2000);
+    await switchDimension(target);
+    if (target === DIM.NETHER) hud.toast('Entered the Nether', 2400);
+    else hud.toast('Returned to the Overworld', 2400);
+  }
+
+  // ---------------------------------------------------------------------------
+  // World selection & start
+  // ---------------------------------------------------------------------------
+  function showWorldMenu() {
+    gameStarted = false;
+    deathShown = false;
+    hud.hideDeath?.();
+    overlayEl.style.display = 'none';
+    loadingEl.classList.add('hidden');
+    playBtn.textContent = 'CLICK TO PLAY';
+    const meta = loadMeta();
+    hud.showWorldSelect({
+      worlds: meta.worlds,
+      activeId: meta.activeId,
+      onPlay: (id) => {
+        selectWorld(id);
+        const m = loadMeta();
+        const w = m.worlds.find((x) => x.id === id);
+        if (w) startWorld(w);
+      },
+      onCreate: (name, seed) => {
+        const w = createWorld(name || 'New World', seed || '');
+        startWorld(w);
+      },
+      onDelete: (id) => {
+        deleteWorld(id);
+        showWorldMenu();
+      },
+    });
+  }
+
+  async function startWorld(wMeta) {
+    hud.hideWorldSelect();
+    loadingEl.classList.remove('hidden');
+    setProgress(0.05, 'Building world…');
+    await nextFrame();
+
+    // teardown previous
+    disposeAllMeshes();
+    mobs?.dispose();
+    world?.saveEdits();
+
+    world = new World(wMeta.seed, wMeta.id);
+    sky.setDimension(DIM.OVERWORLD);
+    weather.suspended = false;
+    interaction.world = world;
+
+    const spawn = findSpawn(world.gen);
+    if (!player) player = new Player(world, camera);
+    player.world = world;
+    player.setPosition(spawn.x, spawn.y, spawn.z);
+    player.spawn = { ...player.pos };
+    player.respawn();
+    player.yaw = 0;
+    player.pitch = 0;
+
+    mobs = new MobSystem(scene, world);
+    interaction.mobs = mobs;
+
+    await pregenAndMesh(spawn.x, spawn.z, 4, 'Generating terrain…');
+
+    gameStarted = false;
+    deathShown = false;
+    travelCd = 0;
+    hud.show();
+    hud.updateVitals(player.health, player.maxHealth, player.air);
+    refreshHotbar();
+    overlayEl.style.display = 'flex';
+    playBtn.textContent = 'CLICK TO PLAY';
+    loadLabel.textContent = 'Ready';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Hotbar / inventory
+  // ---------------------------------------------------------------------------
   const hotbar = [
     BLOCK.GRASS, BLOCK.DIRT, BLOCK.STONE, BLOCK.COBBLE, BLOCK.SAND,
-    BLOCK.LOG, BLOCK.PLANKS, BLOCK.LEAVES, BLOCK.GLASS,
+    BLOCK.LOG, BLOCK.PLANKS, BLOCK.LEAVES, BLOCK.FLINT_STEEL,
   ];
   const inv = {
     [BLOCK.GRASS]: 64, [BLOCK.DIRT]: 64, [BLOCK.STONE]: 64, [BLOCK.COBBLE]: 64,
     [BLOCK.SAND]: 64, [BLOCK.LOG]: 64, [BLOCK.PLANKS]: 64, [BLOCK.LEAVES]: 64,
     [BLOCK.GLASS]: 32, [BLOCK.BRICK]: 32, [BLOCK.SANDSTONE]: 32, [BLOCK.GRAVEL]: 32,
-    [BLOCK.SNOW]: 32, [BLOCK.OBSIDIAN]: 16, [BLOCK.COAL_ORE]: 16,
+    [BLOCK.SNOW]: 32, [BLOCK.OBSIDIAN]: 32, [BLOCK.COAL_ORE]: 16,
     [BLOCK.IRON_ORE]: 16, [BLOCK.GOLD_ORE]: 8, [BLOCK.STONE_BRICK]: 16,
-    [BLOCK.MOSSY]: 16, [BLOCK.CACTUS]: 16,
+    [BLOCK.MOSSY]: 16, [BLOCK.CACTUS]: 16, [BLOCK.FLINT_STEEL]: 1,
+    [BLOCK.NETHER_BRICK]: 32, [BLOCK.GLOWSTONE]: 16, [BLOCK.NETHERRACK]: 64,
   };
   let activeSlot = 0;
 
@@ -329,8 +545,8 @@ async function boot() {
       overlayEl.style.display = 'none';
       hud.closeInventory();
     } else {
-      // Esc pressed — pause menu unless inventory is open
-      if (!hud.invOpen && gameStarted) {
+      // Esc pressed — pause menu unless inventory is open or player is dead
+      if (!hud.invOpen && gameStarted && !player?.dead) {
         overlayEl.style.display = 'flex';
         playBtn.textContent = 'CLICK TO RESUME';
       }
@@ -338,6 +554,7 @@ async function boot() {
   };
 
   playBtn.addEventListener('click', () => {
+    if (!world) return;
     sfx.ensure();
     gameStarted = true;
     input.requestLock();
@@ -346,21 +563,23 @@ async function boot() {
     showHeldName();
   });
 
-  // new world button
-  const newWorldBtn = document.createElement('button');
-  newWorldBtn.id = 'new-world-btn';
-  newWorldBtn.textContent = 'NEW WORLD';
-  newWorldBtn.style.cssText =
+  // title screen button (save & exit to world list)
+  const titleBtn = document.createElement('button');
+  titleBtn.id = 'title-btn';
+  titleBtn.textContent = 'TITLE SCREEN';
+  titleBtn.style.cssText =
     'display:block;margin:14px auto 0;font-size:12px;letter-spacing:2px;' +
     'padding:8px 22px;background:transparent;color:#8b98a5;' +
     'border:1px solid #3a4552;border-radius:6px;cursor:pointer;';
-  newWorldBtn.addEventListener('click', () => {
-    try { localStorage.removeItem('terraforge_world_v1'); } catch { /* */ }
-    location.reload();
+  titleBtn.addEventListener('click', () => {
+    world?.saveEdits();
+    showWorldMenu();
   });
-  document.querySelector('.overlay-card').appendChild(newWorldBtn);
+  document.querySelector('.overlay-card').appendChild(titleBtn);
 
-  // --- interaction callbacks ---
+  // ---------------------------------------------------------------------------
+  // Interaction callbacks
+  // ---------------------------------------------------------------------------
   interaction.onMineComplete = (id, x, y, z) => {
     const def = BLOCK_DEFS[id];
     if (!def) return;
@@ -414,6 +633,10 @@ async function boot() {
     return false;
   };
 
+  interaction.onIgnite = () => {
+    hud.toast('Portal opened!', 2200);
+  };
+
   // footstep material
   input.stateWithCallbacks = () => {
     const st = input.state();
@@ -428,12 +651,15 @@ async function boot() {
       sfx.step(def?.sound || 'dirt', sprint);
     };
     st.onFlyToggle = (flying) => hud.toast(flying ? 'Flight enabled' : 'Flight disabled');
+    st.onFallDamage = () => sfx.hurt();
     return st;
   };
 
   let wasInWater = false;
 
-  // --- debug text ---
+  // ---------------------------------------------------------------------------
+  // Debug text
+  // ---------------------------------------------------------------------------
   let fps = 0;
   let fpsFrames = 0;
   let fpsTime = 0;
@@ -445,27 +671,64 @@ async function boot() {
     else facing = dir.z > 0 ? 'south' : 'north';
     const tod = sky.time < 0.25 ? 'morning' : sky.time < 0.4 ? 'afternoon'
       : sky.time < 0.55 ? 'evening' : 'night';
+    const dimName = world.dimension === DIM.NETHER ? 'nether' : 'overworld';
     return [
       `TerraForge  ${fps.toFixed(0)} fps`,
       `XYZ  ${p.x.toFixed(2)} / ${p.y.toFixed(2)} / ${p.z.toFixed(2)}`,
       `Chunk  ${Math.floor(p.x / CHUNK_SIZE)}, ${Math.floor(p.z / CHUNK_SIZE)}`,
+      `Dim  ${dimName}   Weather  ${weather.state}`,
       `Facing  ${facing}`,
       `Biome  ${world.gen.biomeAt(Math.floor(p.x), Math.floor(p.z))}`,
       `Time  ${tod} (${(sky.time * 24 | 0)}h)`,
+      `HP  ${player.health}/${player.maxHealth}   Air  ${player.air.toFixed(1)}`,
       `Meshes  ${chunkMeshes.size}  Tris  ${renderer.info.render.triangles}`,
       `Mode  ${player.flying ? 'fly' : player.inWater ? 'swim' : 'walk'}`,
     ].join('\n');
   }
 
-  // --- chunk streaming during play ---
-  let queueTimer = 0;
+  // ---------------------------------------------------------------------------
+  // Death & respawn
+  // ---------------------------------------------------------------------------
+  async function respawnPlayer() {
+    if (world.dimension !== DIM.NETHER) {
+      player.setPosition(player.spawn.x, player.spawn.y, player.spawn.z);
+      player.respawn();
+    } else {
+      // respawn in the overworld at the world spawn
+      await switchDimension(DIM.OVERWORLD, {
+        pos: { x: player.spawn.x, y: player.spawn.y, z: player.spawn.z },
+      });
+      player.setPosition(player.spawn.x, player.spawn.y, player.spawn.z);
+      player.respawn();
+    }
+    deathShown = false;
+    hud.hideDeath();
+    world.scheduleSave();
+    // show the resume overlay as a fallback; it hides again if the lock engages
+    overlayEl.style.display = 'flex';
+    playBtn.textContent = 'CLICK TO RESUME';
+    input.requestLock();
+  }
+
+  function checkDeath() {
+    if (player.dead && !deathShown) {
+      deathShown = true;
+      const reason = player.lastCause || 'died';
+      hud.showDeath(reason, () => { respawnPlayer(); }, () => {
+        deathShown = false;
+        hud.hideDeath();
+        world?.saveEdits();
+        showWorldMenu();
+      });
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // Game loop
   // ---------------------------------------------------------------------------
-  let gameStarted = false;
   const clock = new THREE.Clock();
   let lookDir = new THREE.Vector3(0, 0, -1);
+  let queueTimer = 0;
 
   function animate() {
     requestAnimationFrame(animate);
@@ -483,7 +746,7 @@ async function boot() {
       if (hud.debugVisible) hud.setDebug(debugText());
     }
 
-    const active = gameStarted && input.locked && !hud.invOpen;
+    const active = gameStarted && input.locked && !hud.invOpen && world && player;
 
     // mouse look
     if (input.locked) {
@@ -509,63 +772,104 @@ async function boot() {
       input.consumePressed();
     } else {
       input.consumePressed();
-      // keep camera aligned even when paused
-      camera.position.set(player.pos.x, player.eyeY, player.pos.z);
-      camera.rotation.order = 'YXZ';
-      camera.rotation.y = player.yaw;
-      camera.rotation.x = player.pitch;
+      if (player) {
+        camera.position.set(player.pos.x, player.eyeY, player.pos.z);
+        camera.rotation.order = 'YXZ';
+        camera.rotation.y = player.yaw;
+        camera.rotation.x = player.pitch;
+      }
     }
 
-    // look direction for interaction
-    camera.getWorldDirection(lookDir);
+    if (world && player) {
+      // look direction for interaction
+      camera.getWorldDirection(lookDir);
 
-    // interaction
-    interaction.update(dt, lookDir);
+      // interaction (gated: only while actually playing)
+      if (gameStarted && !hud.invOpen && !player.dead) {
+        interaction.update(dt, lookDir);
+      } else {
+        // drain queued click edges so nothing fires on resume
+        input.consumeMouseButton(0);
+        input.consumeMouseButton(2);
+      }
 
-    // sky / time / fog
-    sky.update(dt, camera.position, player.headInWater);
-    // dim environment reflections at night (env map itself is a static day probe)
-    const dayF = sky.dayFactor;
-    terrainMat.envMapIntensity = 0.15 + 0.55 * dayF;
-    waterMat.envMapIntensity = 0.2 + 0.85 * dayF;
-    waterOverlay.style.display = player.headInWater ? 'block' : 'none';
+      // sky / time / fog
+      sky.update(dt, camera.position, player.headInWater);
+      const dayF = sky.dayFactor;
+      const dimF = world.dimension === DIM.NETHER ? 0.35 : 1;
+      terrainMat.envMapIntensity = (0.15 + 0.55 * dayF) * dimF;
+      waterMat.envMapIntensity = (0.2 + 0.85 * dayF) * dimF;
+      glowMat.envMapIntensity = 0.1 * dimF;
+      waterOverlay.style.display = player.headInWater ? 'block' : 'none';
 
-    // splash on entering water
-    if (player.inWater && !wasInWater) sfx.splash();
-    wasInWater = player.inWater;
+      // splash on entering water
+      if (player.inWater && !wasInWater) sfx.splash();
+      wasInWater = player.inWater;
 
-    // particles
-    particles.update(dt);
+      // weather (overworld only — suspended inside the Nether)
+      const biome = world.gen.biomeAt(Math.floor(player.pos.x), Math.floor(player.pos.z));
+      weather.setSnow(biome === 'snowy tundra' || biome === 'snowy peaks');
+      weather.update(dt, camera.position, player.yaw, sfx, sky);
 
-    // chunk streaming
-    queueTimer += dt;
-    if (queueTimer > 0.3) {
-      queueTimer = 0;
-      refreshQueue();
-    }
-    const t0 = performance.now();
-    while (meshQueue.length && performance.now() - t0 < 7) {
-      const item = meshQueue.shift();
-      if (world.dirty.has(item.key)) world.dirty.delete(item.key);
-      buildChunkMesh(item.key);
+      // mobs
+      if (mobs && active && !player.dead) {
+        mobs.update(dt, player.pos, sky.dayFactor,
+          (dmg) => {
+            if (player.damage(dmg, 'was slain by a Zombie')) {
+              sfx.hurt();
+            }
+          },
+          (vol) => sfx.zombie(vol));
+      }
+
+      // vitals HUD
+      hud.updateVitals(player.health, player.maxHealth, player.air);
+
+      // death
+      checkDeath();
+
+      // portal travel check
+      travelCd = Math.max(0, travelCd - dt);
+      portalCheckT -= dt;
+      if (portalCheckT <= 0 && travelCd <= 0 && gameStarted && !player.dead) {
+        portalCheckT = 0.4;
+        const bx = Math.floor(player.pos.x);
+        const bz = Math.floor(player.pos.z);
+        const feet = world.getBlock(bx, Math.floor(player.pos.y + 0.1), bz);
+        const eye = world.getBlock(bx, Math.floor(player.eyeY), bz);
+        if ((feet === BLOCK.PORTAL || eye === BLOCK.PORTAL) && !hud.invOpen) {
+          tryTravel().catch((e) => console.error('travel failed', e));
+        }
+      }
+
+      // particles
+      particles.update(dt);
+
+      // chunk streaming
+      queueTimer += dt;
+      if (queueTimer > 0.3) {
+        queueTimer = 0;
+        refreshQueue();
+      }
+      const t0 = performance.now();
+      while (meshQueue.length && performance.now() - t0 < 7) {
+        const item = meshQueue.shift();
+        if (world.dirty.has(item.key)) world.dirty.delete(item.key);
+        buildChunkMesh(item.key);
+      }
     }
 
     composer.render();
   }
 
+  // save on leave
+  window.addEventListener('beforeunload', () => {
+    world?.saveEdits();
+  });
+
   refreshHotbar();
   animate();
-}
-
-function pickSeed() {
-  try {
-    const raw = localStorage.getItem('terraforge_world_v1');
-    if (raw) {
-      const data = JSON.parse(raw);
-      if (typeof data.seed === 'number') return data.seed;
-    }
-  } catch { /* */ }
-  return (Math.random() * 0x7fffffff) | 0;
+  showWorldMenu();
 }
 
 boot().catch((err) => {

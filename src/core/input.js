@@ -24,6 +24,9 @@ export class Input {
 
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
+      // don't hijack keys while the user is typing in a menu field
+      const t = e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
       this.keys.add(e.code);
       this._pressed.add(e.code);
       // double-tap W = sprint latch (browser-safe alternative to Ctrl)

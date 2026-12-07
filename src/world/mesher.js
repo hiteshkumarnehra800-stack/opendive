@@ -194,13 +194,15 @@ function toGeometry(buf, THREE) {
 
 /**
  * Build geometries for one chunk.
- * @param world block accessor { getBlock(x,y,z) }
+ * @param world must expose getChunk(cx, cz)
  * @param cx,cz chunk coords
- * @returns {{ solid: THREE.BufferGeometry|null, water: THREE.BufferGeometry|null }}
+ * @returns {{ solid, glow, water, portal }} BufferGeometry|null entries
  */
 export function buildChunkGeometry(world, cx, cz, THREE) {
   const solid = new GeoBuf();
+  const glow = new GeoBuf();
   const water = new GeoBuf();
+  const portal = new GeoBuf();
   const baseX = cx * CHUNK_SIZE;
   const baseZ = cz * CHUNK_SIZE;
   const SIZE = CHUNK_SIZE;
@@ -237,8 +239,20 @@ export function buildChunkGeometry(world, cx, cz, THREE) {
           continue;
         }
 
-        const isWater = def.kind === 'fluid';
-        const target = isWater ? water : solid;
+        // route to the right buffer
+        let target;
+        let lower = false;
+        if (def.kind === 'portal') {
+          target = portal;
+        } else if (def.kind === 'fluid') {
+          if (id === BLOCK.WATER) { target = water; }
+          else { target = glow; } // lava: opaque + emissive
+          lower = true;
+        } else if (def.emissive) {
+          target = glow;
+        } else {
+          target = solid;
+        }
 
         for (let f = 0; f < 6; f++) {
           const face = FACES[f];
@@ -250,15 +264,21 @@ export function buildChunkGeometry(world, cx, cz, THREE) {
 
           const tile = tileForFace(def, f);
 
-          if (isWater) {
-            // only render water top + sides against air
+          if (def.kind === 'fluid') {
+            // fluid faces only render against open air
             if (nId !== BLOCK.AIR) continue;
             const base = [wx, y, wz];
-            // water surface sits slightly below the top of the cell
             const corners = face.corners.map((c) => [
               c[0], Math.min(c[1], 0.875), c[2],
             ]);
-            pushWaterQuad(water, base, face, corners, tile, face.dir[0], face.dir[1], face.dir[2]);
+            pushFluidQuad(target, base, face, corners, tile, face.dir[0], face.dir[1], face.dir[2]);
+            continue;
+          }
+
+          if (def.kind === 'portal') {
+            const base = [wx, y, wz];
+            const corners = face.corners;
+            pushFluidQuad(target, base, face, corners, tile, face.dir[0], face.dir[1], face.dir[2]);
             continue;
           }
 
@@ -267,8 +287,7 @@ export function buildChunkGeometry(world, cx, cz, THREE) {
             ao[ci] = computeAO(get, wx, y, wz, face, ci);
           }
           const base = [wx, y, wz];
-          const swayTop = def.kind === 'plant';
-          pushQuad(target, base, face, tile, face.dir[0], face.dir[1], face.dir[2], ao, swayTop);
+          pushQuad(target, base, face, tile, face.dir[0], face.dir[1], face.dir[2], ao, false);
         }
       }
     }
@@ -276,11 +295,13 @@ export function buildChunkGeometry(world, cx, cz, THREE) {
 
   return {
     solid: toGeometry(solid, THREE),
+    glow: toGeometry(glow, THREE),
     water: toGeometry(water, THREE),
+    portal: toGeometry(portal, THREE),
   };
 }
 
-function pushWaterQuad(buf, base, face, corners, tile, nx, ny, nz) {
+function pushFluidQuad(buf, base, face, corners, tile, nx, ny, nz) {
   const rect = uvRect(tile);
   const uvs = face.uvs;
   const start = buf.count;

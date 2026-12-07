@@ -34,7 +34,17 @@ export const TILE = {
   SNOW_SIDE: 27,
   STONE_BRICK: 28,
   DEAD_BUSH: 29,
-  // 30..63 reserved / filled with stone by the atlas builder
+  // Nether / items
+  NETHERRACK: 30,
+  LAVA: 31,
+  GLOWSTONE: 32,
+  SOUL_SAND: 33,
+  BASALT: 34,
+  NETHER_BRICK: 35,
+  NETHER_WART: 36,
+  QUARTZ_ORE: 37,
+  PORTAL: 38,
+  FLINT_STEEL: 39,
 };
 
 export const BLOCK = {
@@ -65,10 +75,21 @@ export const BLOCK = {
   DANDELION: 24,
   STONE_BRICK: 25,
   DEAD_BUSH: 26,
+  // Nether / items
+  NETHERRACK: 27,
+  LAVA: 28,
+  GLOWSTONE: 29,
+  SOUL_SAND: 30,
+  BASALT: 31,
+  NETHER_BRICK: 32,
+  NETHER_WART: 33,
+  QUARTZ_ORE: 34,
+  PORTAL: 35,
+  FLINT_STEEL: 36,
 };
 
-// kind: 'solid' (full opaque), 'cutout' (alpha tested), 'plant' (cross billboard), 'fluid'
-// faces: [top, bottom, side] tiles — or per-face {+x,-x,+y,-y,+z,-z}
+// kind: 'solid' | 'cutout' | 'plant' | 'fluid' | 'portal' | 'item' | 'air'
+// faces: [top, bottom, side] tiles
 // hardness: seconds to mine bare-handed; drop: item id given when mined
 export const BLOCK_DEFS = {
   [BLOCK.AIR]: { name: 'Air', kind: 'air' },
@@ -177,6 +198,49 @@ export const BLOCK_DEFS = {
     name: 'Dead Bush', kind: 'plant', hardness: 0.08, drop: BLOCK.DEAD_BUSH,
     faces: [TILE.DEAD_BUSH, TILE.DEAD_BUSH, TILE.DEAD_BUSH], sound: 'leaves',
   },
+
+  // ---- Nether ----
+  [BLOCK.NETHERRACK]: {
+    name: 'Netherrack', kind: 'solid', hardness: 0.9, drop: BLOCK.NETHERRACK,
+    faces: [TILE.NETHERRACK, TILE.NETHERRACK, TILE.NETHERRACK], sound: 'stone',
+  },
+  [BLOCK.LAVA]: {
+    name: 'Lava', kind: 'fluid', hardness: Infinity, drop: BLOCK.AIR,
+    faces: [TILE.LAVA, TILE.LAVA, TILE.LAVA], sound: 'water', emissive: true,
+  },
+  [BLOCK.GLOWSTONE]: {
+    name: 'Glowstone', kind: 'solid', hardness: 0.6, drop: BLOCK.GLOWSTONE,
+    faces: [TILE.GLOWSTONE, TILE.GLOWSTONE, TILE.GLOWSTONE], sound: 'glass',
+    emissive: true,
+  },
+  [BLOCK.SOUL_SAND]: {
+    name: 'Soul Sand', kind: 'solid', hardness: 0.7, drop: BLOCK.SOUL_SAND,
+    faces: [TILE.SOUL_SAND, TILE.SOUL_SAND, TILE.SOUL_SAND], sound: 'dirt',
+  },
+  [BLOCK.BASALT]: {
+    name: 'Basalt', kind: 'solid', hardness: 1.4, drop: BLOCK.BASALT,
+    faces: [TILE.BASALT, TILE.BASALT, TILE.BASALT], sound: 'stone',
+  },
+  [BLOCK.NETHER_BRICK]: {
+    name: 'Nether Bricks', kind: 'solid', hardness: 1.8, drop: BLOCK.NETHER_BRICK,
+    faces: [TILE.NETHER_BRICK, TILE.NETHER_BRICK, TILE.NETHER_BRICK], sound: 'stone',
+  },
+  [BLOCK.NETHER_WART]: {
+    name: 'Nether Wart', kind: 'plant', hardness: 0.1, drop: BLOCK.NETHER_WART,
+    faces: [TILE.NETHER_WART, TILE.NETHER_WART, TILE.NETHER_WART], sound: 'grass',
+  },
+  [BLOCK.QUARTZ_ORE]: {
+    name: 'Nether Quartz Ore', kind: 'solid', hardness: 2.0, drop: BLOCK.QUARTZ_ORE,
+    faces: [TILE.QUARTZ_ORE, TILE.QUARTZ_ORE, TILE.QUARTZ_ORE], sound: 'stone',
+  },
+  [BLOCK.PORTAL]: {
+    name: 'Nether Portal', kind: 'portal', hardness: Infinity, drop: BLOCK.AIR,
+    faces: [TILE.PORTAL, TILE.PORTAL, TILE.PORTAL], sound: 'glass', emissive: true,
+  },
+  [BLOCK.FLINT_STEEL]: {
+    name: 'Flint and Steel', kind: 'item', hardness: Infinity, drop: BLOCK.AIR,
+    faces: [TILE.FLINT_STEEL, TILE.FLINT_STEEL, TILE.FLINT_STEEL], sound: 'stone',
+  },
 };
 
 export function isOpaque(id) {
@@ -185,29 +249,49 @@ export function isOpaque(id) {
 }
 
 export function isAir(id) { return id === BLOCK.AIR; }
+
+export function isFluid(id) {
+  return id === BLOCK.WATER || id === BLOCK.LAVA;
+}
+
 export function isWater(id) { return id === BLOCK.WATER; }
+export function isLava(id) { return id === BLOCK.LAVA; }
+
 export function isPlant(id) {
   const def = BLOCK_DEFS[id];
   return !!def && def.kind === 'plant';
 }
+
+export function isPortal(id) {
+  const def = BLOCK_DEFS[id];
+  return !!def && def.kind === 'portal';
+}
+
 export function isSolidForPhysics(id) {
   const def = BLOCK_DEFS[id];
   return !!def && (def.kind === 'solid' || def.kind === 'cutout');
 }
 
+export function isEmissive(id) {
+  const def = BLOCK_DEFS[id];
+  return !!def && !!def.emissive;
+}
+
 // Should a face of block `a` facing block `b` be emitted?
 export function faceVisible(a, b) {
   if (b === BLOCK.AIR) return true;
-  if (b === BLOCK.WATER) return a !== BLOCK.WATER;
+  if (isFluid(b)) return a !== b;
+  if (isPortal(b)) return a !== b && !isFluid(a);
   if (isPlant(b)) return true;
-  if (isOpaque(b)) return false; // fully occluded by opaque neighbor
+  if (isOpaque(b)) return false;
   // b is cutout (leaves/glass): hide only faces between identical blocks
   return a !== b;
 }
 
-// Which of the player's hotbar slots / inventory is placeable etc.
+// Can this id be placed from the hotbar?
 export function placeRule(id) {
   const def = BLOCK_DEFS[id];
-  if (!def || def.kind === 'air' || def.kind === 'fluid') return false;
+  if (!def || def.kind === 'air' || def.kind === 'fluid' ||
+      def.kind === 'portal' || def.kind === 'item') return false;
   return true;
 }

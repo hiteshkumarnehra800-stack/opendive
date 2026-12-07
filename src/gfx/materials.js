@@ -1,5 +1,8 @@
 // Materials: PBR terrain material (atlas + vertex AO + plant wind) and animated water.
 
+import { uvRect } from './textures.js';
+import { TILE } from '../core/blocks.js';
+
 export const sharedUniforms = {
   uTime: { value: 0 },
   uSunDir: { value: null },      // THREE.Vector3, set by sky
@@ -186,4 +189,65 @@ export function createEnvironment(THREE, renderer) {
   geo.dispose();
   mat.dispose();
   return rt.texture;
+}
+
+/**
+ * Emissive material for glowstone, lava and other light-emitting blocks.
+ * Uses the albedo as its emissive map so glowing blocks bloom at night.
+ */
+export function createGlowMaterial(THREE, maps) {
+  const mat = new THREE.MeshStandardMaterial({
+    map: maps.albedo,
+    normalMap: maps.normal,
+    roughnessMap: maps.rough,
+    metalnessMap: maps.metal,
+    vertexColors: true,
+    roughness: 1.0,
+    metalness: 1.0,
+    alphaTest: 0.5,
+    emissive: new THREE.Color(0xffffff),
+    emissiveMap: maps.albedo,
+    emissiveIntensity: 1.15,
+  });
+  mat.name = 'glow';
+  return mat;
+}
+
+/**
+ * Nether portal curtain — bright, animated, translucent.
+ */
+export function createPortalMaterial(THREE, maps, sharedUniforms) {
+  const mat = new THREE.MeshBasicMaterial({
+    map: maps.albedo, // required: the shader below samples `map`
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    color: new THREE.Color(1.35, 0.85, 1.7), // HDR tint → picks up bloom
+  });
+  mat.name = 'portal';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = sharedUniforms.uTime;
+    const pr = uvRect(TILE.PORTAL);
+    shader.uniforms.uPortalRect = {
+      value: new THREE.Vector4(pr.u0, pr.v0, pr.u1 - pr.u0, pr.v1 - pr.v0),
+    };
+    mat.userData.shader = shader;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vPortalPos;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vPortalPos = uv;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uTime;
+        uniform vec4 uPortalRect;
+        varying vec2 vPortalPos;`)
+      .replace('#include <map_fragment>', `
+        vec2 pLocal = (vPortalPos - uPortalRect.xy) / uPortalRect.zw;
+        vec2 pUv = uPortalRect.xy + fract(pLocal + vec2(0.0, uTime * 0.35)) * uPortalRect.zw;
+        vec4 sampledDiffuseColor = texture2D(map, pUv);
+        diffuseColor *= sampledDiffuseColor;`);
+  };
+  mat.customProgramCacheKey = () => 'terraforge-portal';
+  return mat;
 }

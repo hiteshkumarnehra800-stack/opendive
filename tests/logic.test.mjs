@@ -8,6 +8,11 @@ import { Generator, CHUNK_SIZE, CHUNK_HEIGHT, SEA_LEVEL, findSpawn } from '../sr
 import { World } from '../src/world/world.js';
 import { buildChunkGeometry } from '../src/world/mesher.js';
 import { raycastVoxel } from '../src/core/raycast.js';
+import { NetherGenerator, NETHER_LAVA_LEVEL, FORT_SPACING } from '../src/world/nether.js';
+import { DIM } from '../src/world/world.js';
+import { stringToSeed } from '../src/world/store.js';
+import { Interaction } from '../src/systems/interaction.js';
+import * as RealThree from 'three';
 
 let passed = 0;
 function test(name, fn) {
@@ -252,6 +257,159 @@ test('raycast misses into sky', () => {
   w.scheduleSave = () => {};
   const hit = raycastVoxel(w, 0.5, CHUNK_HEIGHT - 2, 0.5, 0, 1, 0, 10);
   assert.strictEqual(hit, null);
+});
+
+
+// ---------------------------------------------------------------------------
+console.log('nether generator');
+const nidx = (lx, y, lz) => (y * 16 + lz) * 16 + lx;
+test('nether: bedrock floor & ceiling, lava sea, open caverns', () => {
+  const g = new NetherGenerator(42);
+  const c = g.generateChunk(0, 0);
+  // solid bedrock at the very bottom and very top
+  for (let lz = 0; lz < 16; lz++) {
+    for (let lx = 0; lx < 16; lx++) {
+      assert.strictEqual(c[nidx(lx, 0, lz)], BLOCK.BEDROCK, 'y0 bedrock');
+      assert.strictEqual(c[nidx(lx, 95, lz)], BLOCK.BEDROCK, 'y95 bedrock');
+    }
+  }
+  // some lava at or below the lava level, some open air above it
+  let lava = 0, air = 0, netherrack = 0;
+  for (let i = 0; i < c.length; i++) {
+    if (c[i] === BLOCK.LAVA) lava++;
+    else if (c[i] === BLOCK.AIR) air++;
+    else if (c[i] === BLOCK.NETHERRACK) netherrack++;
+  }
+  assert.ok(lava + netherrack > 500, 'floor mass missing');
+  assert.ok(air > 200, 'cavern air missing');
+});
+
+test('nether: fortress bricks appear within a small region', () => {
+  const g = new NetherGenerator(42);
+  let found = false;
+  for (let cx = -3; cx <= 3 && !found; cx++) {
+    for (let cz = -3; cz <= 3 && !found; cz++) {
+      const c = g.generateChunk(cx, cz);
+      for (let i = 0; i < c.length; i++) {
+        if (c[i] === BLOCK.NETHER_BRICK) { found = true; break; }
+      }
+    }
+  }
+  assert.ok(found, 'no nether brick in 7x7 chunks around origin');
+});
+
+test('nether: line coordinates are deterministic', () => {
+  const a = new NetherGenerator(42);
+  const b = new NetherGenerator(42);
+  for (let n = -4; n <= 4; n++) {
+    assert.strictEqual(a.lineActive('z', n), b.lineActive('z', n));
+    assert.strictEqual(a.lineCoord('z', n), b.lineCoord('z', n));
+    assert.ok(a.lineCoord('z', n) >= n * FORT_SPACING &&
+              a.lineCoord('z', n) <= (n + 1) * FORT_SPACING + 16);
+  }
+});
+
+// ---------------------------------------------------------------------------
+console.log('dimensions & store');
+test('world: per-dimension edits are isolated', () => {
+  const w = new World(1);
+  w.scheduleSave = () => {};
+  w.setBlock(5, 40, 5, BLOCK.STONE);
+  w.setDimension(DIM.NETHER);
+  const inNether = w.getBlock(5, 40, 5);
+  assert.notStrictEqual(inNether, BLOCK.STONE, 'overworld edit leaked into nether');
+  w.setBlock(5, 40, 5, BLOCK.GLOWSTONE);
+  w.setDimension(DIM.OVERWORLD);
+  assert.strictEqual(w.getBlock(5, 40, 5), BLOCK.STONE, 'overworld edit lost');
+  w.setDimension(DIM.NETHER);
+  assert.strictEqual(w.getBlock(5, 40, 5), BLOCK.GLOWSTONE, 'nether edit lost');
+});
+
+test('store: stringToSeed is stable and numeric passthrough', () => {
+  assert.strictEqual(stringToSeed('hello'), stringToSeed('  hello  '));
+  assert.notStrictEqual(stringToSeed('hello'), stringToSeed('hellp'));
+  assert.strictEqual(stringToSeed('1234'), 1234);
+  assert.ok(Number.isInteger(stringToSeed('')));
+});
+
+test('raycast: passes through portal and lava to the block behind', () => {
+  const w = new World(777);
+  w.scheduleSave = () => {};
+  w.setBlock(8, 70, 7, BLOCK.PORTAL);
+  w.setBlock(8, 70, 6, BLOCK.STONE);
+  w.setBlock(20, 70, 20, BLOCK.LAVA);
+  w.setBlock(20, 70, 19, BLOCK.STONE);
+  const hit1 = raycastVoxel(w, 8.5, 70.5, 10.5, 0, 0, -1, 8);
+  assert.ok(hit1, 'portal ray missed');
+  assert.strictEqual(hit1.id, BLOCK.STONE, 'ray stopped at portal');
+  const hit2 = raycastVoxel(w, 20.5, 70.5, 24.5, 0, 0, -1, 8);
+  assert.ok(hit2, 'lava ray missed');
+  assert.strictEqual(hit2.id, BLOCK.STONE, 'ray stopped at lava');
+});
+
+
+// ---------------------------------------------------------------------------
+console.log('portal ignition');
+function makeInteraction(world) {
+  return new Interaction(RealThree, {
+    scene: { add() {}, remove() {} },
+    world,
+    camera: {},
+    input: { consumeMouseButton: () => false, isDown: () => false, locked: false },
+    hud: {}, sfx: {}, particles: {}, maps: { crack: null, albedo: null },
+  });
+}
+function placeFrame(w, x0, y0, z, wIn = 3, hIn = 4) {
+  // ring around interior [x0, x0+wIn-1] × [y0, y0+hIn-1] at plane z
+  for (let dx = -1; dx <= wIn; dx++) {
+    w.setBlock(x0 + dx, y0 - 1, z, BLOCK.OBSIDIAN);
+    w.setBlock(x0 + dx, y0 + hIn, z, BLOCK.OBSIDIAN);
+  }
+  for (let dy = 0; dy < hIn; dy++) {
+    w.setBlock(x0 - 1, y0 + dy, z, BLOCK.OBSIDIAN);
+    w.setBlock(x0 + wIn, y0 + dy, z, BLOCK.OBSIDIAN);
+  }
+}
+
+test('ignites a valid 3×4 obsidian frame', () => {
+  const w = new World(9);
+  w.scheduleSave = () => {};
+  placeFrame(w, 0, 40, 5);
+  const it = makeInteraction(w);
+  // click the left pillar's front face
+  const hit = { id: BLOCK.OBSIDIAN, x: -1, y: 41, z: 5, nx: 0, ny: 0, nz: 1 };
+  assert.strictEqual(it.tryIgnite(hit), true, 'frame not detected');
+  for (let dx = 0; dx <= 2; dx++) {
+    for (let dy = 0; dy <= 3; dy++) {
+      assert.strictEqual(w.getBlock(dx, 40 + dy, 5), BLOCK.PORTAL,
+        `interior ${dx},${40 + dy} not portal`);
+    }
+  }
+  // ring untouched
+  assert.strictEqual(w.getBlock(-1, 41, 5), BLOCK.OBSIDIAN, 'pillar overwritten');
+  assert.strictEqual(w.getBlock(0, 39, 5), BLOCK.OBSIDIAN, 'bottom overwritten');
+});
+
+test('rejects an incomplete frame', () => {
+  const w = new World(9);
+  w.scheduleSave = () => {};
+  placeFrame(w, 0, 40, 5);
+  w.setBlock(3, 44, 5, BLOCK.AIR); // break the top-right corner of the ring
+  const it = makeInteraction(w);
+  const hit = { id: BLOCK.OBSIDIAN, x: -1, y: 41, z: 5, nx: 0, ny: 0, nz: 1 };
+  assert.strictEqual(it.tryIgnite(hit), false, 'broken frame accepted');
+  assert.notStrictEqual(w.getBlock(1, 41, 5), BLOCK.PORTAL, 'portal placed anyway');
+});
+
+test('ignites from the bottom face of the frame', () => {
+  const w = new World(9);
+  w.scheduleSave = () => {};
+  placeFrame(w, 0, 40, 5);
+  const it = makeInteraction(w);
+  // click the bottom row (top face normal +Y toward camera above)
+  const hit = { id: BLOCK.OBSIDIAN, x: 1, y: 39, z: 5, nx: 0, ny: 1, nz: 0 };
+  assert.strictEqual(it.tryIgnite(hit), true, 'frame not detected from bottom');
+  assert.strictEqual(w.getBlock(1, 41, 5), BLOCK.PORTAL, 'interior empty');
 });
 
 console.log(`\n${passed} tests passed${process.exitCode ? ' (with failures)' : ''}`);

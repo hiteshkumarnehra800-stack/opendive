@@ -34,11 +34,49 @@ export class Player {
     this.fallStart = null;
     this.lastSpaceTime = 0;
     this.spawn = { ...this.pos };
+    // health / air
+    this.health = 20;
+    this.maxHealth = 20;
+    this.air = 10;          // 10 bubbles
+    this.dead = false;
+    this.invulnT = 0;
+    this._lavaT = 0;
+    this._drownT = 0;
+    this._regenT = 0;
+    this.lastCause = null;
   }
 
   setPosition(x, y, z) {
     this.pos.x = x; this.pos.y = y; this.pos.z = z;
     this.vel.x = this.vel.y = this.vel.z = 0;
+  }
+
+  damage(n, cause) {
+    if (this.dead || this.invulnT > 0 || n <= 0) return false;
+    if (cause) this.lastCause = cause;
+    this.health = Math.max(0, this.health - n);
+    this.invulnT = 0.6;
+    if (this.health <= 0) this.dead = true;
+    return true;
+  }
+
+  heal(n) {
+    if (this.dead) return;
+    this.health = Math.min(this.maxHealth, this.health + n);
+  }
+
+  respawn() {
+    this.pos.x = this.spawn.x;
+    this.pos.y = this.spawn.y;
+    this.pos.z = this.spawn.z;
+    this.vel.x = this.vel.y = this.vel.z = 0;
+    this.health = this.maxHealth;
+    this.air = 10;
+    this.dead = false;
+    this.invulnT = 1.0;
+    this.fallStart = null;
+    this.lastCause = null;
+    this._lavaT = this._drownT = 0;
   }
 
   get eyeY() { return this.pos.y + (this.sneaking ? EYE - 0.15 : EYE); }
@@ -47,11 +85,58 @@ export class Player {
   update(dt, input) {
     const w = this.world;
 
+    // timers
+    if (this.invulnT > 0) this.invulnT = Math.max(0, this.invulnT - dt);
+    if (this.dead) {
+      // still simulate gravity so the body settles
+      this.vel.y -= GRAVITY * dt;
+      this._move(dt);
+      this.camera.position.set(this.pos.x, this.eyeY, this.pos.z);
+      this.camera.rotation.order = 'YXZ';
+      this.camera.rotation.y = this.yaw;
+      this.camera.rotation.x = this.pitch;
+      this.camera.rotation.z = 0;
+      return;
+    }
+
     // --- environment ---
     const feetBlock = w.getBlock(Math.floor(this.pos.x), Math.floor(this.pos.y + 0.2), Math.floor(this.pos.z));
     const headBlock = w.getBlock(Math.floor(this.pos.x), Math.floor(this.eyeY), Math.floor(this.pos.z));
     this.inWater = isWater(feetBlock) || isWater(w.getBlock(Math.floor(this.pos.x), Math.floor(this.pos.y + 0.9), Math.floor(this.pos.z)));
     this.headInWater = isWater(headBlock);
+    const inLava = feetBlock === BLOCK.LAVA ||
+      w.getBlock(Math.floor(this.pos.x), Math.floor(this.pos.y + 0.9), Math.floor(this.pos.z)) === BLOCK.LAVA;
+
+    // --- damage over time: drowning, lava ---
+    if (this.headInWater) {
+      this.air = Math.max(0, this.air - dt);
+      if (this.air <= 0) {
+        this._drownT += dt;
+        if (this._drownT >= 1) {
+          this._drownT = 0;
+          this.damage(2, 'drowned');
+        }
+      } else this._drownT = 0;
+    } else {
+      this.air = Math.min(10, this.air + dt * 3.5);
+      this._drownT = 0;
+    }
+    if (inLava) {
+      this._lavaT += dt;
+      if (this._lavaT >= 0.5) {
+        this._lavaT = 0;
+        this.damage(4, 'burned to a crisp');
+      }
+    } else this._lavaT = 0;
+
+    // slow natural regen above 6 HP (hunger-less casual regen)
+    if (this.health > 0 && this.health < this.maxHealth - 1 && !inLava) {
+      this._regenT += dt;
+      if (this._regenT >= 8) {
+        this._regenT = 0;
+        this.heal(1);
+      }
+    }
 
     // --- desired horizontal movement ---
     let speed = WALK_SPEED;
@@ -117,8 +202,15 @@ export class Player {
       this._move(dt);
     }
 
-    // fall tracking (no damage — kept for bob/landing feel)
+    // fall damage tracking
     if (this.onGround) {
+      if (this.fallStart !== null && !this.flying && !this.inWater) {
+        const fallDist = this.fallStart - this.pos.y;
+        if (fallDist > 3.2) {
+          const dmg = Math.max(1, Math.floor(fallDist - 3));
+          if (this.damage(dmg, 'hit the ground too hard')) input.onFallDamage?.(dmg, fallDist);
+        }
+      }
       this.fallStart = null;
     } else if (this.vel.y < -8 && this.fallStart === null) {
       this.fallStart = this.pos.y;

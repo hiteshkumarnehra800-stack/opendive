@@ -123,5 +123,27 @@ for (let i = 0; i < cdata.length; i += 4) {
 }
 check('crack strip has visible cracks', darkPixels > 200, `${darkPixels}`);
 
+
+// --- nether / item tiles ---
+check('netherrack is opaque red-brown',
+  frac(T.NETHERRACK, (r, g, b, a) => a === 255 && r > g && r > b && r > 70) > 0.85);
+check('lava is opaque hot orange',
+  frac(T.LAVA, (r, g, b, a) => a === 255 && r > 170 && g > 50 && r > g && g > b) > 0.8);
+check('glowstone is opaque warm yellow',
+  frac(T.GLOWSTONE, (r, g, b, a) => a === 255 && r > 150 && g > 100 && r >= b) > 0.8);
+check('soul sand is opaque brown',
+  frac(T.SOUL_SAND, (r, g, b, a) => a === 255 && r > g && g > b && b > 40) > 0.8);
+check('basalt is opaque dark gray',
+  frac(T.BASALT, (r, g, b, a) => a === 255 && r < 130 && Math.abs(r - b) < 40) > 0.8);
+check('nether brick is opaque dark red',
+  frac(T.NETHER_BRICK, (r, g, b, a) => a === 255 && r > g && r > b && r < 110) > 0.7);
+check('quartz ore has bright crystals',
+  frac(T.QUARTZ_ORE, (r, g, b, a) => a === 255 && r > 200 && g > 195 && b > 180) > 0.03);
+check('portal is translucent violet',
+  frac(T.PORTAL, (r, g, b, a) => a > 0 && a < 255 && b > r && r > g) > 0.6);
+check('flint & steel icon has transparent background + content',
+  frac(T.FLINT_STEEL, (r, g, b, a) => a === 0) > 0.5 &&
+  frac(T.FLINT_STEEL, (r, g, b, a) => a === 255) > 0.02);
+
 console.log(failures ? `\n${failures} texture failures` : '\nall texture checks passed');
 process.exit(failures ? 1 : 0);
