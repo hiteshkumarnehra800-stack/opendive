@@ -1,8 +1,22 @@
 // Keyboard + mouse (pointer lock) input state.
 
+/**
+ * Pure helper: virtual-joystick axis (-1..1) → movement direction flags.
+ * ax: -1 left … +1 right; ay: -1 forward … +1 back. Dead zone 0.3.
+ */
+export function moveAxis(ax, ay) {
+  return {
+    forward: ay < -0.3,
+    back: ay > 0.3,
+    left: ax < -0.3,
+    right: ax > 0.3,
+  };
+}
+
 export class Input {
   constructor(canvas) {
     this.canvas = canvas;
+    this.touchMode = false; // set by TouchControls on mobile
     this.keys = new Set();
     this.mouseDX = 0;
     this.mouseDY = 0;
@@ -91,6 +105,14 @@ export class Input {
   }
 
   requestLock() {
+    if (this.touchMode) {
+      // no pointer lock on touch devices — "locked" just means playing
+      if (!this.locked) {
+        this.locked = true;
+        this.onLockChange?.(true);
+      }
+      return;
+    }
     try {
       const p = this.canvas.requestPointerLock?.();
       if (p && typeof p.catch === 'function') p.catch(() => {});
@@ -98,7 +120,66 @@ export class Input {
   }
 
   exitLock() {
+    if (this.touchMode) {
+      if (this.locked) {
+        this.locked = false;
+        this.keys.clear();
+        this._pressed.clear();
+        this.buttons = [false, false, false];
+        this._mousePressed = [false, false, false];
+        this._mouseReleased = [false, false, false];
+        this.sprintLatch = false;
+        this.onLockChange?.(false);
+      }
+      return;
+    }
     if (document.pointerLockElement) document.exitPointerLock?.();
+  }
+
+  // ---------------- touch feeding API (mobile) ----------------
+  setTouchMove(ax, ay) {
+    const d = moveAxis(ax, ay);
+    const set = (code, on) => { if (on) this.keys.add(code); else this.keys.delete(code); };
+    set('KeyW', d.forward);
+    set('KeyS', d.back);
+    set('KeyA', d.left);
+    set('KeyD', d.right);
+  }
+
+  setTouchJump(down) {
+    if (down) {
+      if (!this.keys.has('Space')) {
+        this.keys.add('Space');
+        this._pressed.add('Space'); // edge for jumpPressed / double-tap fly
+      }
+    } else {
+      this.keys.delete('Space');
+    }
+  }
+
+  setTouchSneak(on) {
+    if (on) this.keys.add('ShiftLeft');
+    else this.keys.delete('ShiftLeft');
+  }
+
+  setTouchButton(button, down) {
+    if (down && !this.buttons[button]) {
+      this.buttons[button] = true;
+      this._mousePressed[button] = true;
+    } else if (!down && this.buttons[button]) {
+      this.buttons[button] = false;
+      this._mouseReleased[button] = true;
+    }
+  }
+
+  setTouchSprint(on) {
+    this.sprintLatch = !!on;
+  }
+
+  addTouchLook(dx, dy) {
+    if (!this.locked) return;
+    this.mouseDX += dx;
+    this.mouseDY += dy;
   }
 
   // per-frame snapshot for the player controller

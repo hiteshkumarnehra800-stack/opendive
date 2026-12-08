@@ -462,3 +462,113 @@ html, body {
   background: linear-gradient(180deg, #b06ae0, #7a3ab0);
   transition: width 0.25s ease;
 }
+
+/* ---------- mobile touch controls ---------- */
+#game-canvas { touch-action: none; }
+
+#touch-ui { display: none; }
+body.touch-mode #touch-ui { display: block; }
+body.touch-mode #game-canvas { touch-action: none; }
+
+/* smaller hotbar so it clears the thumb clusters */
+body.touch-mode #hotbar { bottom: 10px; padding: 3px; gap: 3px; }
+body.touch-mode .slot {
+  width: 40px; height: 40px;
+  pointer-events: auto;
+  -webkit-tap-highlight-color: transparent;
+}
+body.touch-mode .slot img { width: 32px; height: 32px; }
+
+#touch-ui {
+  position: absolute; inset: 0;
+  pointer-events: none;
+  z-index: 14;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#touch-ui button, #touch-joy { pointer-events: auto; }
+
+/* --- virtual joystick (left thumb) --- */
+#touch-joy {
+  position: absolute;
+  left: 14px; bottom: 74px;
+  width: 132px; height: 132px;
+  border-radius: 50%;
+  background: rgba(12, 16, 24, 0.35);
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.35);
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#touch-joy-knob {
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 56px; height: 56px;
+  margin: -28px 0 0 -28px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.42);
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  transition: transform 0.05s linear;
+}
+
+/* --- action buttons (right thumb) --- */
+.touch-btn {
+  position: absolute;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 50%;
+  background: rgba(12, 16, 24, 0.42);
+  border: 2px solid rgba(255, 255, 255, 0.32);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 24px;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+.touch-btn.active {
+  background: rgba(255, 255, 255, 0.30);
+  border-color: rgba(255, 255, 255, 0.75);
+  transform: scale(0.94);
+}
+.touch-big { width: 78px; height: 78px; font-size: 32px; }
+.touch-btn:not(.touch-big):not(.touch-small) { width: 66px; height: 66px; }
+.touch-small { width: 42px; height: 42px; font-size: 15px; border-radius: 10px; }
+
+#touch-mine   { right: 16px;  bottom: 150px; }
+#touch-place  { right: 104px; bottom: 158px; }
+#touch-sneak  { right: 16px;  bottom: 70px; }
+#touch-jump   { right: 16px;  bottom: 238px; }
+#touch-sprint { left: 158px;  bottom: 82px; }
+
+/* --- top-right utility row --- */
+#touch-top {
+  position: absolute;
+  top: 12px; right: 12px;
+  display: flex; gap: 8px;
+  pointer-events: none;
+}
+#touch-top .touch-btn {
+  position: relative;
+  top: auto; right: auto;
+  pointer-events: auto;
+}
+
+/* --- inventory close button (mobile-friendly) --- */
+#inv-close {
+  position: absolute;
+  top: 10px; right: 12px;
+  width: 36px; height: 36px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #dfe6ee;
+  font-size: 16px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+#inv-close:hover { background: rgba(255, 255, 255, 0.16); }

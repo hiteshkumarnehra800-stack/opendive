@@ -6,6 +6,7 @@ import { Noise, hash2, smoothstep } from '../src/core/noise.js';
 import { BLOCK, BLOCK_DEFS, faceVisible, isOpaque } from '../src/core/blocks.js';
 import { Generator, CHUNK_SIZE, CHUNK_HEIGHT, SEA_LEVEL, findSpawn } from '../src/world/generator.js';
 import { World } from '../src/world/world.js';
+import { moveAxis } from '../src/core/input.js';
 import { buildChunkGeometry } from '../src/world/mesher.js';
 import { raycastVoxel } from '../src/core/raycast.js';
 import { NetherGenerator, NETHER_LAVA_LEVEL, FORT_SPACING } from '../src/world/nether.js';
@@ -410,6 +411,21 @@ test('ignites from the bottom face of the frame', () => {
   const hit = { id: BLOCK.OBSIDIAN, x: 1, y: 39, z: 5, nx: 0, ny: 1, nz: 0 };
   assert.strictEqual(it.tryIgnite(hit), 'nether', 'frame not detected from bottom');
   assert.strictEqual(w.getBlock(1, 41, 5), BLOCK.PORTAL, 'interior empty');
+});
+
+test('touch joystick axis maps to movement', () => {
+  const up = moveAxis(0, -1);
+  assert.ok(up.forward && !up.back && !up.left && !up.right, 'full forward');
+  const down = moveAxis(0, 1);
+  assert.ok(down.back && !down.forward, 'full back');
+  const left = moveAxis(-1, 0);
+  assert.ok(left.left && !left.right, 'full left');
+  const right = moveAxis(1, 0);
+  assert.ok(right.right && !right.left, 'full right');
+  const dead = moveAxis(0.15, -0.1);
+  assert.ok(!dead.forward && !dead.left && !dead.right && !dead.back, 'dead zone');
+  const diag = moveAxis(0.8, -0.9);
+  assert.ok(diag.forward && diag.right, 'diagonal forward-right');
 });
 
 console.log(`\n${passed} tests passed${process.exitCode ? ' (with failures)' : ''}`);

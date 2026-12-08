@@ -60,6 +60,12 @@ Open the printed URL (default `http://localhost:5173`), create or pick a **world
 | `F3` | Debug overlay |
 | `Esc` | Pause / release mouse |
 
+**Mobile (touch):** on phones/tablets a touch layout appears automatically —
+left virtual joystick to move, drag anywhere to look, right-side buttons to
+mine/attack (hold), place, jump (double-tap to fly), sneak/descend and sprint
+(hold), plus inventory / debug / pause buttons top-right. Tap the hotbar to
+switch items; the inventory has an ✕ close button.
+
 ## Development
 
 ```bash

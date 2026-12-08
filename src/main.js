@@ -10,6 +10,7 @@ import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 
 import { BLOCK, BLOCK_DEFS, placeRule, TILE } from './core/blocks.js';
 import { Input } from './core/input.js';
+import { TouchControls, isTouchDevice } from './core/touch.js';
 import { World, DIM, CHUNK_SIZE } from './world/world.js';
 import { findSpawn } from './world/generator.js';
 import { loadMeta, createWorld, selectWorld, deleteWorld } from './world/store.js';
@@ -127,6 +128,9 @@ async function boot() {
   // --- UI / input ---
   const hud = new HUD({ icons: maps.icons });
   const input = new Input(canvas);
+  // mobile: virtual joystick + drag look + action buttons
+  const touch = isTouchDevice() ? new TouchControls(input) : null;
+  void touch;
   const sfx = new Sfx();
   const particles = new Particles(THREE, scene, maps.tileAvg);
   const weather = new WeatherSystem(scene);
@@ -668,6 +672,13 @@ async function boot() {
       hud.closeInventory();
       if (gameStarted) input.requestLock();
     }
+  });
+
+  // inventory close button (essential on mobile — no Esc key)
+  document.getElementById('inv-close')?.addEventListener('click', () => {
+    if (!hud.invOpen) return;
+    hud.closeInventory();
+    if (gameStarted) input.requestLock();
   });
 
   input.onLockChange = (locked) => {
