@@ -117,7 +117,7 @@ class DiveAccessibilityService : AccessibilityService(), ScreenDriver {
             val executor = if (Build.VERSION.SDK_INT >= 28) mainExecutor
                            else Executors.newSingleThreadExecutor()
             takeScreenshot(android.view.Display.DEFAULT_DISPLAY, executor,
-                object : AccessibilityService.ScreenshotResultCallback {
+                object : AccessibilityService.TakeScreenshotCallback {
                     override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                         try {
                             val buffer = result.hardwareBuffer
