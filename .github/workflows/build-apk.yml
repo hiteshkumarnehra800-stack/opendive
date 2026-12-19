@@ -16,6 +16,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@v4
 
@@ -74,6 +77,41 @@ jobs:
             android/app/build/reports/tests/
             android/app/build/test-results/
           if-no-files-found: ignore
+
+      # Post the salient error lines to a GitHub issue — readable via the
+      # API even where raw Actions logs/artifacts are unreachable.
+      - name: Post failure diagnostics to an issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, urllib.request
+          log = pathlib.Path(os.environ["RUNNER_TEMP"]) / "gradle-test.log"
+          lines = log.read_text(errors="replace").splitlines() if log.exists() else ["(no gradle log captured)"]
+          keys = ("e: ", "error:", "FAILED", "What went wrong", "Execution failed", "AssertionError", "expected:", "but was:")
+          picked = []
+          for i, ln in enumerate(lines):
+              if any(k in ln for k in keys):
+                  picked.extend(lines[i:i+3])
+          picked.extend(lines[-40:])
+          seen, out = set(), []
+          for ln in picked:
+              if ln not in seen:
+                  seen.add(ln); out.append(ln)
+          body = "```\n" + "\n".join(out)[-14000:] + "\n```"
+          payload = json.dumps({
+              "title": "CI failure diagnostics run " + os.environ.get("GITHUB_RUN_ID", "?"),
+              "body": body,
+          }).encode()
+          req = urllib.request.Request(
+              "https://api.github.com/repos/" + os.environ["GITHUB_REPOSITORY"] + "/issues",
+              data=payload, method="POST",
+              headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                       "Accept": "application/vnd.github+json",
+                       "Content-Type": "application/json"})
+          print("issue create status:", urllib.request.urlopen(req).status)
+          PY
 
       - name: Assemble debug APK
         working-directory: android
