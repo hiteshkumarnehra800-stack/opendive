@@ -142,6 +142,29 @@ class ServerTest(unittest.TestCase):
             self.assertLessEqual(p["size_gb"], 3.0, p["id"])
             self.assertTrue(p["url"].startswith("https://huggingface.co"))
 
+    def test_proxy_headers_forward_client_auth_first(self):
+        h = od.build_proxy_headers("Bearer phone-key", "https://api.arena.ai", "env-key")
+        self.assertEqual(h["Authorization"], "Bearer phone-key")
+
+    def test_proxy_headers_arena_env_fallback(self):
+        h = od.build_proxy_headers(None, "https://api.arena.ai", "env-key")
+        self.assertEqual(h["Authorization"], "Bearer env-key")
+        # Non-Arena backends never get the Arena key injected.
+        h2 = od.build_proxy_headers(None, "http://127.0.0.1:11434", "env-key")
+        self.assertNotIn("Authorization", h2)
+
+    def test_arena_backend_selected_without_probe(self):
+        srv = od.OpenDiveServer(("127.0.0.1", 0), backend_name="arena")
+        try:
+            self.assertEqual(srv.backend_url(), "https://api.arena.ai")
+        finally:
+            srv.server_close()
+
+    def test_health_advertises_arena(self):
+        _, data = self.get(self.base + "/health")
+        self.assertEqual(data["arena"]["base_url"], "https://api.arena.ai/v1")
+        self.assertEqual(data["arena"]["model"], "arena-auto")
+
     def test_unknown_route_404(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.get(self.base + "/nope")

@@ -94,11 +94,16 @@
       <label>Base URL</label>
       <input type="text" id="apiurl" value="http://127.0.0.1:11434/v1">
       <label>Model</label>
-      <input type="text" id="apimodel" value="qwen2.5:3b">
+      <input type="text" id="apimodel" value="qwen2.5:3b" list="modellist" autocomplete="off">
+      <datalist id="modellist"></datalist>
       <label>API key (only if your server needs one)</label>
       <input type="password" id="apikey" placeholder="(usually empty for local models)">
       <label><input type="checkbox" id="usemodel" checked> Use model planner when rules don't know</label>
-      <div class="row"><button id="testapi" class="secondary">Test API connection</button></div>
+      <div class="row">
+        <button id="testapi" class="secondary">Test API connection</button>
+        <button id="findmodels" class="secondary">Find models</button>
+        <button id="arenaPreset" class="secondary">Use Arena.ai preset</button>
+      </div>
       <p class="hint">Local examples: Ollama <code>http://YOUR-PC-IP:11434/v1</code> · llama.cpp <code>:8080/v1</code> ·
       LM Studio <code>:1234/v1</code> · OpenDive server <code>:8765/v1</code>. From this hosted page, browsers block
       plain-http LAN calls in many setups — it works fine from the Android app and when served locally. See
@@ -491,6 +496,38 @@ $("testapi").onclick = async () => {
     $("apitest").textContent = r.ok ? ("Connected ✓ " + (ids ? "models: " + ids : "")) : ("HTTP " + r.status + " — check URL/port.");
   } catch (e) {
     $("apitest").textContent = "Could not reach " + url + " (" + e.message + "). Start Ollama/llama.cpp first — see docs/MODELS.md.";
+  }
+};
+$("arenaPreset").onclick = () => {
+  $("apiurl").value = "https://api.arena.ai/v1";
+  $("apimodel").value = "arena-auto";
+  $("usemodel").checked = true;
+  $("apitest").textContent = "Arena preset loaded. Paste your Arena API key (platform.arena.ai → API Keys) into the key field, then Test / Find models. Note: browsers may block this call from a hosted page (CORS/HTTPS) — the Android app is the reliable path. See docs/ARENA_API.md.";
+  log("Arena.ai preset: https://api.arena.ai/v1 · model arena-auto. Paste your key above.", "dim");
+};
+$("findmodels").onclick = async () => {
+  const base = $("apiurl").value.trim().replace(/\/+$/, "");
+  const url = base.endsWith("/v1") ? base + "/models" : base + "/v1/models";
+  $("apitest").textContent = "Asking " + url + " for models …";
+  try {
+    const headers = {};
+    const key = $("apikey").value.trim();
+    if (key) headers.Authorization = "Bearer " + key;
+    const r = await fetch(url, { headers });
+    const data = await r.json().catch(() => ({}));
+    const ids = (data.data || []).map((m) => m.id).filter(Boolean);
+    if (!r.ok) {
+      const msg = data && data.error && data.error.message ? data.error.message : ("HTTP " + r.status);
+      $("apitest").textContent = "Error: " + msg;
+      return;
+    }
+    const dl = $("modellist");
+    dl.innerHTML = "";
+    ids.forEach((id) => { const o = document.createElement("option"); o.value = id; dl.appendChild(o); });
+    $("apitest").textContent = ids.length ? ("Found " + ids.length + " model(s) — tap the Model field to pick one. First: " + ids.slice(0, 6).join(", ")) : "No models returned.";
+    if (ids.length && !$("apimodel").value) $("apimodel").value = ids[0];
+  } catch (e) {
+    $("apitest").textContent = "Could not reach " + url + " (" + e.message + "). From a hosted page the browser may block it — use the Android app instead (docs/ARENA_API.md).";
   }
 };
 $("usemodel").onchange = (e) => { localStorage.setItem("od_useModel", e.target.checked ? "1" : "0"); };

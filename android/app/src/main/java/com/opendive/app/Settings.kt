@@ -16,9 +16,10 @@ class Settings(context: Context) {
         get() = prefs.getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
         set(v) = prefs.edit().putString("model", v).apply()
 
+    /** API key (e.g. Arena.ai). Stored Keystore-encrypted, never plain. */
     var apiKey: String
-        get() = prefs.getString("api_key", "") ?: ""
-        set(v) = prefs.edit().putString("api_key", v).apply()
+        get() = KeystoreCrypto.decrypt(prefs.getString("api_key", "") ?: "")
+        set(v) = prefs.edit().putString("api_key", KeystoreCrypto.encrypt(v)).apply()
 
     var useModel: Boolean
         get() = prefs.getBoolean("use_model", true)
@@ -37,6 +38,8 @@ class Settings(context: Context) {
         data class Preset(val name: String, val url: String, val model: String, val hint: String)
 
         val PRESETS = listOf(
+            Preset("Arena.ai API", "https://api.arena.ai/v1", "arena-auto",
+                "Cloud models via your Arena key: create one at platform.arena.ai/dashboard/keys, paste it in the API key field above, then Test API / Find models. arena-auto = smart router (docs/ARENA_API.md)."),
             Preset("Ollama on PC", "http://192.168.1.5:11434/v1", "qwen2.5:3b",
                 "Run on your computer: ollama pull qwen2.5:3b && ollama serve. Replace 192.168.1.5 with your PC's IP."),
             Preset("llama.cpp on this phone", "http://127.0.0.1:8080/v1", "qwen2.5-1.5b-instruct",

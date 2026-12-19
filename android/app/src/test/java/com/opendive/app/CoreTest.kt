@@ -146,6 +146,32 @@ class CoreTest {
         assertEquals("say \"hi\"", a?.text)
     }
 
+    // ---- HttpChatClient: URL normalisation + provider errors --------------
+
+    @Test fun normalizeArenaUrls() {
+        assertEquals("https://api.arena.ai/v1", HttpChatClient.normalize("https://api.arena.ai/v1"))
+        assertEquals("https://api.arena.ai/v1", HttpChatClient.normalize("api.arena.ai"))
+        assertEquals("https://api.arena.ai/v1", HttpChatClient.normalize("https://api.arena.ai/v1/chat/completions"))
+        assertEquals("https://api.arena.ai/v1", HttpChatClient.normalize("https://api.arena.ai"))
+    }
+
+    @Test fun normalizeLanStaysHttp() {
+        assertEquals("http://192.168.1.5:11434/v1", HttpChatClient.normalize("192.168.1.5:11434"))
+        assertEquals("http://127.0.0.1:8080/v1", HttpChatClient.normalize("127.0.0.1:8080/v1"))
+        assertEquals("http://10.0.0.2:1234/v1", HttpChatClient.normalize("http://10.0.0.2:1234"))
+    }
+
+    @Test fun parseArenaStyleError() {
+        val body = """{"error":{"code":"rate_limit_exceeded","message":"rate limit exceeded","type":"invalid_request_error","trace_id":"req_abc123"}}"""
+        assertEquals("rate_limit_exceeded", HttpChatClient.extractErrorCode(body))
+        assertEquals("rate limit exceeded", HttpChatClient.extractErrorMessage(body))
+    }
+
+    @Test fun parseModelIdsFromListPayload() {
+        val body = """{"object":"list","data":[{"id":"arena-auto","object":"model"},{"id":"gpt-x","object":"model"},{"id":"arena-auto","object":"model"}]}"""
+        assertEquals(listOf("arena-auto", "gpt-x"), HttpChatClient.parseModelIds(body))
+    }
+
     // ---- AgentEngine with fake driver ---------------------------------------
 
     private class FakeDriver(

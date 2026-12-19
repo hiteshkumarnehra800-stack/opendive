@@ -35,7 +35,8 @@ class ModelPlanner(
             append("\nReply with ONE JSON action object only.")
         }
         val raw = client.complete(SYSTEM_PROMPT, user) ?: run {
-            log("model: no response (is the API running at the configured URL?)")
+            val detail = (client as? HttpChatClient)?.lastError
+            log("model: no response" + (detail?.let { " — $it" } ?: " (is the API running at the configured URL?)"))
             return null
         }
         val action = ActionParser.parse(raw)

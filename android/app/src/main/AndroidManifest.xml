@@ -17,6 +17,7 @@
         android:label="OpenDive"
         android:theme="@style/AppTheme"
         android:supportsRtl="true"
+        android:allowBackup="false"
         android:usesCleartextTraffic="true">
 
         <activity

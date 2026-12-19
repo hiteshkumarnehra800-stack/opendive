@@ -8,6 +8,7 @@ OpenDive's app talks to **any OpenAI-compatible API**. You have three free ways 
 | llama.cpp on the phone itself | On-device, via Termux | `http://127.0.0.1:8080/v1` | No PC needed, fully offline |
 | LM Studio on your PC | Computer GUI + local server | `http://YOUR-PC-IP:1234/v1` | Clicky GUI people |
 | OpenDive server (`server/`) | PC proxy in front of the above | `http://YOUR-PC-IP:8765/v1` | One address, model list + presets |
+| **Arena.ai API** ☁️ | Arena's cloud gateway (many models, one key) | `https://api.arena.ai/v1` | No local serving; smart router model `arena-auto`. **Full binding guide: [`ARENA_API.md`](ARENA_API.md)** |
 
 You need **no model at all** for everyday commands — the built-in rule engine handles `open Clock`,
 `tap Timer`, `search ramen near me`, `turn on Wi-Fi`, `go back`, scrolling, typing, and questions answered

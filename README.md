@@ -13,7 +13,7 @@ OpenDive is the free, open-source, phone-first version:
 
 - **No account. No cloud. No cost.** Runs 100% on-device or against *your own* local model server.
 - **Works with no model at all** — a built-in offline rule engine handles everyday commands (`open Clock`, `tap Timer`, `search …`, `turn on Wi-Fi`, `go back`, questions answered from visible text) with zero latency.
-- **Bring your own small open-source model** — any OpenAI-compatible API: Ollama, llama.cpp (even *on the phone* via Termux), LM Studio, this repo's proxy server, or a free-tier cloud key. Recommended: Qwen2.5 1.5B–3B instruct (Q4). See [`docs/MODELS.md`](docs/MODELS.md).
+- **Bring your own model** — any OpenAI-compatible API: Ollama, llama.cpp (even *on the phone* via Termux), LM Studio, this repo's proxy server, a free-tier cloud key, or the **[Arena.ai API](https://platform.arena.ai)** (one-tap preset, `arena-auto` router model, in-app model discovery, Keystore-encrypted key storage — see [`docs/ARENA_API.md`](docs/ARENA_API.md)). For local models, recommended: Qwen2.5 1.5B–3B instruct (Q4). See [`docs/MODELS.md`](docs/MODELS.md).
 - **Private by design** — the agent reads the accessibility tree (labels + coordinates), not screenshots shipped to a server. Nothing leaves your devices unless you point it at a cloud endpoint yourself.
 - **Safe** — it refuses to tap payment controls (`Pay`, `Buy now`, `Subscribe`, `Transfer`…), caps steps, detects stuck loops, and the red pearl stop always wins.
 
@@ -44,7 +44,7 @@ You can also point the simulator's model settings at your own Ollama/llama.cpp.
 
 1. **Enable Accessibility** — OpenDive's “Setup 1” button opens Android Accessibility settings; turn on **OpenDive Control**. This is what lets it see labels and tap/type (same mechanism every phone agent uses).
 2. **Allow the overlay** — “Setup 2” grants the floating pearl (status dot + red stop square).
-3. **(Optional) connect a model** — pick a preset in the app (Ollama on PC / llama.cpp on this phone / LM Studio), or untick *Use model* for rules-only.
+3. **(Optional) connect a model** — pick a preset in the app (**Arena.ai API** / Ollama on PC / llama.cpp on this phone / LM Studio), paste an API key if needed, tap **Test API** and **Find models**, or untick *Use model* for rules-only. Arena binding details: [`docs/ARENA_API.md`](docs/ARENA_API.md).
 4. Type or 🎤 dictate a goal, tap **▶ Go**, then go Home and watch it work.
 
 Requires Android 8.0+ (API 26). ARM64 recommended for best results with on-phone models.
@@ -75,6 +75,7 @@ Don't want three different addresses? Run the included stdlib-only proxy:
 
 ```bash
 python3 server/opendive_server.py     # auto-detects Ollama (11434) / llama.cpp (8080) / LM Studio (1234)
+ARENA_API_KEY=<key> python3 server/opendive_server.py --backend arena   # or proxy to Arena.ai, key stays on PC
 # → point the app at http://YOUR-PC-IP:8765/v1
 python3 server/test_server.py         # its test suite (fake backend, no downloads)
 ```

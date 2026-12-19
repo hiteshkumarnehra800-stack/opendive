@@ -1,6 +1,7 @@
 package com.opendive.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -109,6 +110,10 @@ class MainActivity : Activity() {
             text = "Test API connection"
             setOnClickListener { testApi() }
         })
+        root.addView(Button(this).apply {
+            text = "Find models (from the API)"
+            setOnClickListener { findModels() }
+        })
 
         root.addView(section("Setup (one time)"))
         root.addView(Button(this).apply {
@@ -216,6 +221,30 @@ class MainActivity : Activity() {
         Thread {
             val result = HttpChatClient(settings.baseUrl, settings.model, settings.apiKey).ping()
             runOnUiThread { appendLog(result); refreshStatus() }
+        }.start()
+    }
+
+    /** Lists models the configured API (e.g. Arena) offers for this key. */
+    private fun findModels() {
+        saveSettings()
+        appendLog("Asking ${settings.baseUrl} for its model list…")
+        Thread {
+            val result = HttpChatClient(settings.baseUrl, settings.model, settings.apiKey).listModels()
+            runOnUiThread {
+                if (result.ids.isEmpty()) {
+                    appendLog("No models returned." + (result.error?.let { " $it" } ?: ""))
+                } else {
+                    appendLog("Found ${result.ids.size} model(s). Tap one:")
+                    AlertDialog.Builder(this)
+                        .setTitle("Models from ${settings.baseUrl}")
+                        .setItems(result.ids.toTypedArray()) { _, which ->
+                            modelInput.setText(result.ids[which])
+                            appendLog("Model set to ${result.ids[which]}. Tap Test API, then Go.")
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            }
         }.start()
     }
 

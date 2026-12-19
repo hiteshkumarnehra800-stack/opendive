@@ -89,7 +89,13 @@ BACKEND_CANDIDATES = {
     "ollama": "http://127.0.0.1:11434",
     "llamacpp": "http://127.0.0.1:8080",
     "lmstudio": "http://127.0.0.1:1234",
+    # Arena.ai cloud gateway (OpenAI-compatible). Needs an API key:
+    # either the phone sends its own Bearer token (forwarded below) or
+    # set ARENA_API_KEY in this server's environment.
+    "arena": "https://api.arena.ai",
 }
+
+ARENA_HOST = "api.arena.ai"
 
 
 def _split_backend(url):
@@ -102,11 +108,31 @@ def _split_backend(url):
     return scheme, host, port, base
 
 
+def _conn(scheme, host, port, timeout):
+    cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+    return cls(host, port, timeout=timeout)
+
+
+def build_proxy_headers(client_auth, backend_url, arena_key=None):
+    """Headers for the backend chat request.
+
+    Forwards the client's Authorization when present. When proxying to
+    Arena without one, falls back to the ARENA_API_KEY environment
+    value (passed in as `arena_key`) so the phone need not hold the key.
+    """
+    headers = {"Content-Type": "application/json"}
+    if client_auth:
+        headers["Authorization"] = client_auth
+    elif arena_key and ARENA_HOST in backend_url:
+        headers["Authorization"] = "Bearer " + arena_key
+    return headers
+
+
 def probe_backend(url, timeout=1.2):
     """True if an OpenAI-compatible /v1/models answers at `url`."""
     try:
         scheme, host, port, base = _split_backend(url)
-        conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        conn = _conn(scheme, host, port, timeout)
         conn.request("GET", base + "/v1/models")
         resp = conn.getresponse()
         resp.read()
@@ -141,11 +167,12 @@ def models_payload(backend_models=None):
     }
 
 
-def fetch_backend_models(backend_url):
+def fetch_backend_models(backend_url, auth_header=None):
     try:
         scheme, host, port, base = _split_backend(backend_url)
-        conn = http.client.HTTPConnection(host, port, timeout=3)
-        conn.request("GET", base + "/v1/models")
+        conn = _conn(scheme, host, port, 3)
+        hdrs = {"Authorization": auth_header} if auth_header else {}
+        conn.request("GET", base + "/v1/models", headers=hdrs)
         resp = conn.getresponse()
         data = json.loads(resp.read().decode("utf-8", "replace") or "{}")
         conn.close()
@@ -188,18 +215,29 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             self._home()
         elif path == "/health":
+            import os
             backend = self.server.backend_url()
             self._json(200, {
                 "ok": backend is not None,
                 "backend": backend,
+                "arena": {
+                    "base_url": "https://api.arena.ai/v1",
+                    "model": "arena-auto",
+                    "env_key_configured": bool(os.environ.get("ARENA_API_KEY")),
+                    "hint": "Use --backend arena (key from ARENA_API_KEY env or the client's Bearer token).",
+                },
                 "presets": PRESETS,
                 "hint": None if backend else
                         "No Ollama/llama.cpp/LM Studio found. Start one, e.g. "
                         "`ollama serve`, then retry — presets above show what to pull.",
             })
         elif path == "/v1/models":
+            import os
             backend = self.server.backend_url()
-            remote = fetch_backend_models(backend) if backend else None
+            auth = build_proxy_headers(
+                self.headers.get("Authorization"), backend or "",
+                os.environ.get("ARENA_API_KEY")).get("Authorization")
+            remote = fetch_backend_models(backend, auth) if backend else None
             self._json(200, models_payload(remote))
         else:
             self._json(404, {"error": {"message": f"not found: {path}",
@@ -223,7 +261,9 @@ class Handler(BaseHTTPRequestHandler):
                 "message": ("No local model backend is running. Start Ollama "
                             "(`ollama serve` after `ollama pull qwen2.5:3b`) or "
                             "llama.cpp (`llama-server -m <model.gguf> --port 8080`), "
-                            "or point OpenDive straight at that server instead of this proxy."),
+                            "or use Arena: restart with `--backend arena` and set "
+                            "ARENA_API_KEY (or send your Arena key as the Bearer token "
+                            "from the app)."),
                 "type": "backend_unavailable",
                 "presets": [p["id"] for p in PRESETS],
             }})
@@ -231,12 +271,13 @@ class Handler(BaseHTTPRequestHandler):
         self._proxy_chat(backend, raw, bool(payload.get("stream")))
 
     def _proxy_chat(self, backend, raw, stream):
+        import os
         scheme, host, port, base = _split_backend(backend)
-        headers = {"Content-Type": "application/json"}
-        if self.headers.get("Authorization"):
-            headers["Authorization"] = self.headers["Authorization"]
+        headers = build_proxy_headers(
+            self.headers.get("Authorization"), backend,
+            os.environ.get("ARENA_API_KEY"))
         try:
-            conn = http.client.HTTPConnection(host, port, timeout=180)
+            conn = _conn(scheme, host, port, 180)
             conn.request("POST", base + "/v1/chat/completions", body=raw, headers=headers)
             resp = conn.getresponse()
         except Exception as exc:  # backend died between probe and request
@@ -314,6 +355,11 @@ class OpenDiveServer(ThreadingHTTPServer):
         import time
         if self._explicit:
             return self._explicit
+        if self._backend_name == "arena":
+            # Arena needs a key to answer /v1/models, so probing would
+            # always "fail". The backend is usable as soon as a key is
+            # supplied (env or per-request Authorization header).
+            return BACKEND_CANDIDATES["arena"]
         now = time.time()
         if self._cached is None and now - self._cached_at > 10:
             candidates = None
