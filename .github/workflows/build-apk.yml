@@ -25,15 +25,29 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # GitHub's ubuntu runners ship the Android SDK preinstalled
-      # ($ANDROID_HOME with cmdline-tools). Use it directly — fewer
-      # third-party actions to break.
+      # GitHub's ubuntu runners ship the Android SDK preinstalled, but
+      # sdkmanager is not always on PATH — locate it, or download the
+      # command-line tools directly as a fallback.
       - name: Install SDK packages
         run: |
-          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
-          ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}" >/dev/null
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "SDK=$SDK"
+          ls "$SDK" || true
+          export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$PATH"
+          SDKMGR="$(command -v sdkmanager || find "$SDK" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -z "$SDKMGR" ]; then
+            echo "sdkmanager not found under $SDK — downloading command-line tools"
+            mkdir -p "$RUNNER_TEMP/sdk/cmdline-tools"
+            curl -sL -o /tmp/cmdtools.zip "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+            unzip -q /tmp/cmdtools.zip -d "$RUNNER_TEMP/sdk/cmdline-tools"
+            mv "$RUNNER_TEMP/sdk/cmdline-tools/cmdline-tools" "$RUNNER_TEMP/sdk/cmdline-tools/latest"
+            SDK="$RUNNER_TEMP/sdk"
+            echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+            SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "sdkmanager=$SDKMGR"
+          yes | "$SDKMGR" --sdk_root="$SDK" --licenses >/dev/null || true
+          "$SDKMGR" --sdk_root="$SDK" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
