@@ -49,12 +49,12 @@ class CoreTest {
     @Test fun searchRuleTypesWhenNoMatchVisible() {
         val a = RulePlanner.decide("search for ramen near me", searchScreen(), emptyList())
         assertEquals(Action.Kind.TYPE_AND_SEARCH, a?.kind)
-        assertEquals("ramen near me", a.text)
+        assertEquals("ramen near me", a?.text)
     }
 
     @Test fun typeRule() {
         val a = RulePlanner.decide("type hello world", searchScreen(), emptyList())
-        assertEquals(Action.Kind.TYPE, a?.kind); assertEquals("hello world", a.text)
+        assertEquals(Action.Kind.TYPE, a?.kind); assertEquals("hello world", a?.text)
     }
 
     @Test fun backAndHomeRules() {
