@@ -23,7 +23,7 @@
   .node.app{cursor:pointer}
   .node.app .ico{width:58px;height:58px;border-radius:16px;background:linear-gradient(145deg,#3a3480,#241f52);display:flex;align-items:center;justify-content:center;font-size:26px;margin:0 auto 4px;border:1px solid var(--line)}
   .node.hit{outline:3px solid #ffd166;outline-offset:2px}
-  #pearl{position:absolute;width:26px;height:26px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#d9d2ff,#7c5cff 65%);transform:translate(-50%,-50%);transition:left .5s cubic-bezier(.3,1.4,.5,1),top .5s cubic-bezier(.3,1.4,.5,1);z-index:6;box-shadow:0 0 0 4px rgba(124,92,255,.25);pointer-events:none}
+  #pearl{position:absolute;width:26px;height:26px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#d9d2ff,#7c5cff 65%);transform:translate(-50%,-50%);transition:left .18s cubic-bezier(.3,1.4,.5,1),top .18s cubic-bezier(.3,1.4,.5,1);z-index:6;box-shadow:0 0 0 4px rgba(124,92,255,.25);pointer-events:none}
   #pearl.pulse{animation:pulse .45s ease}
   @keyframes pulse{0%{box-shadow:0 0 0 4px rgba(255,209,102,.9)}100%{box-shadow:0 0 0 22px rgba(255,209,102,0)}}
   .statusbar{position:absolute;top:0;left:0;right:0;height:36px;display:flex;justify-content:space-between;align-items:center;padding:0 18px;font-size:12px;color:var(--dim);z-index:4}
@@ -271,7 +271,7 @@ const driver = {
       if (!node) { log('Executor: no control matches "' + action.target + '"', "err"); return false; }
       await movePearl(node.x, node.y, true);
       const live = snap.nodes.find((n) => P.labelOf(n) === P.labelOf(node)) || node;
-      if (live.goto) { await sleep(250); this.goto(live.goto); }
+      if (live.goto) { await sleep(120); this.goto(live.goto); }
       return true;
     }
     if (action.kind === "TYPE" || action.kind === "TYPE_AND_SEARCH") {
@@ -358,7 +358,7 @@ function movePearl(x, y, pulse) {
       pearl.classList.remove("pulse"); void pearl.offsetWidth;
       pearl.classList.add("pulse");
     }
-    setTimeout(res, 520);
+    setTimeout(res, 200);
   });
 }
 
@@ -455,11 +455,11 @@ async function runAgent() {
     if (action.kind === "STOP") { log("Stopped: " + action.reason, "err"); break; }
     if (action.kind === "OPEN_APP") {
       if (!driver.openApp(action.target)) { log('No app matching "' + action.target + '".', "err"); break; }
-      await sleep(500);
+      await sleep(150);
       continue;
     }
     await driver.perform(action);
-    await sleep(action.kind === "TYPE_AND_SEARCH" ? 500 : 300);
+    await sleep(action.kind === "TYPE_AND_SEARCH" ? 200 : 80);
     render();
     if (step === 12) log("Stopped after 12 steps.", "err");
   }

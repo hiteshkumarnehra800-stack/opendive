@@ -26,7 +26,13 @@ class AgentEngine(
     private val driver: ScreenDriver,
     private val planners: List<Planner>,
     private val log: (String) -> Unit = {},
-    private val sleepMs: (Long) -> Unit = { Thread.sleep(it) }
+    private val sleepMs: (Long) -> Unit = { Thread.sleep(it) },
+    /** Screen-settle polling (adaptive, replaces fixed post-action sleeps). */
+    private val pollMs: Long = 50,
+    private val stableMs: Long = 150,
+    private val noChangeMs: Long = 300,
+    private val maxWaitMs: Long = 1200,
+    private val openMaxWaitMs: Long = 2500
 ) {
     fun run(
         goal: String,
@@ -95,16 +101,52 @@ class AgentEngine(
                         log("Could not open app matching \"${action.target}\".")
                         return AgentResult(false, "No app found matching \"${action.target}\".", history, "app-not-found")
                     }
-                    sleepMs(900)
+                    awaitSettled(sig, openMaxWaitMs, isCancelled)
                 }
-                Action.Kind.WAIT -> sleepMs(action.ms)
+                Action.Kind.WAIT -> {
+                    sleepMs(action.ms)
+                    awaitSettled(sig, maxWaitMs, isCancelled)
+                }
                 else -> {
                     val ok = driver.perform(action)
                     if (!ok) log("  -> executor could not do: ${action.describe()}")
-                    sleepMs(if (action.kind == Action.Kind.TYPE_AND_SEARCH) 1100 else 650)
+                    val cap = if (action.kind == Action.Kind.TYPE_AND_SEARCH) openMaxWaitMs else maxWaitMs
+                    awaitSettled(sig, cap, isCancelled)
                 }
             }
         }
         return AgentResult(false, "Stopped after $maxSteps steps without finishing. Try a shorter command.", history, "max-steps")
+    }
+
+    /**
+     * Adaptive settle-wait (the zero-wait core): poll the screen signature
+     * every [pollMs] and return as soon as it has *changed and stabilised*
+     * ([stableMs]), or nothing changed for [noChangeMs] (action had no
+     * visible effect — no point idling longer), up to [maxWait] overall.
+     * Typical changed screen: ~150-200ms instead of a fixed 650ms sleep.
+     * Logical time (accumulated poll intervals) is used so tests with a
+     * no-op sleep stay deterministic.
+     */
+    private fun awaitSettled(prevSig: String, maxWait: Long, isCancelled: () -> Boolean) {
+        var waited = 0L
+        var stableFor = 0L
+        var changed = false
+        var lastSig = prevSig
+        val cap = minOf(maxWait, maxWaitMs.coerceAtLeast(maxWait)) // honour caller's cap
+        while (waited < cap) {
+            if (isCancelled()) return
+            sleepMs(pollMs)
+            waited += pollMs
+            val sig = try { driver.snapshot().signature() } catch (e: Exception) { return }
+            if (sig != lastSig) {
+                changed = true
+                lastSig = sig
+                stableFor = 0
+            } else {
+                stableFor += pollMs
+            }
+            if (changed && stableFor >= stableMs) return
+            if (!changed && waited >= noChangeMs.coerceAtMost(cap)) return
+        }
     }
 }

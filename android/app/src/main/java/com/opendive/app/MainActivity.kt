@@ -6,7 +6,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings as AndroidSettings
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -38,6 +40,7 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var goButton: Button
     private lateinit var stopButton: Button
+    private var recognizer: SpeechRecognizer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -203,7 +206,54 @@ class MainActivity : Activity() {
         scroller?.post { scroller.fullScroll(View.FOCUS_DOWN) }
     }
 
+    /**
+     * Live voice input with partial results (text updates as you speak —
+     * zero-wait feel, no extra tap). Falls back to the system recognizer
+     * activity where the SpeechRecognizer service is unavailable.
+     */
     private fun startVoice() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { startVoiceIntent(); return }
+        try {
+            recognizer?.destroy()
+            val sr = SpeechRecognizer.createSpeechRecognizer(this)
+            recognizer = sr
+            sr.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onError(error: Int) {
+                    appendLog("Voice didn't catch that (error $error) — tap 🎤 and retry, or type.")
+                    sr.destroy(); if (recognizer === sr) recognizer = null
+                }
+                override fun onResults(results: Bundle?) {
+                    val t = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    if (!t.isNullOrBlank()) { goalInput.setText(t); appendLog("Heard: $t") }
+                    sr.destroy(); if (recognizer === sr) recognizer = null
+                }
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val t = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    if (!t.isNullOrBlank()) goalInput.setText(t) // live transcript
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "What should OpenDive do?")
+            }
+            appendLog("Listening… speak now.")
+            sr.startListening(intent)
+        } catch (e: Exception) {
+            appendLog("Live voice unavailable (${e.message}) — falling back.")
+            startVoiceIntent()
+        }
+    }
+
+    private fun startVoiceIntent() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
@@ -211,6 +261,12 @@ class MainActivity : Activity() {
         }
         try { startActivityForResult(intent, REQ_VOICE) }
         catch (e: Exception) { appendLog("Voice input not available on this device — type instead.") }
+    }
+
+    override fun onDestroy() {
+        recognizer?.destroy()
+        recognizer = null
+        super.onDestroy()
     }
 
     @Suppress("DEPRECATION")
