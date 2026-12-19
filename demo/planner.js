@@ -1,0 +1,326 @@
+/*
+ * JS port of the Kotlin core in android/.../opendive/app
+ * (Snapshot.find, RulePlanner, ActionParser/MiniJson) — kept behaviourally
+ * identical so the web simulator exercises the same logic the APK runs.
+ * Runs in the browser (window.Planner) and under Node for tests.
+ */
+(function (global) {
+  "use strict";
+
+  function labelOf(n) { return (n.text || n.desc || "").trim(); }
+  function isSearchBox(n) {
+    if (!n.editable) return false;
+    const hay = (labelOf(n) + " " + (n.className || "")).toLowerCase();
+    return hay.includes("search") || (n.className || "").endsWith("EditText");
+  }
+
+  // Port of ScreenSnapshot.find — same scoring as Kotlin.
+  function findNode(snap, query) {
+    const q = (query || "").trim().toLowerCase();
+    if (!q) return null;
+    const words = q.split(/\s+/).filter((w) => w.length > 1);
+    const screenArea = Math.max(1, snap.screenWidth || 1080) * Math.max(1, snap.screenHeight || 1920);
+    let best = null, bestScore = 0;
+    for (const n of snap.nodes) {
+      if (n.enabled === false) continue;
+      const label = labelOf(n).toLowerCase();
+      if (!label && !n.clickable && !n.editable) continue;
+      let score = 0;
+      if (label === q) score = 100;
+      else if (label.startsWith(q)) score = 70;
+      else if (label.includes(q)) score = 60;
+      else if (words.length && words.every((w) => label.includes(w))) score = 45;
+      else if (words.length && words.some((w) => label.includes(w))) score = 20;
+      if (!score) continue;
+      if (n.clickable) score += 8;
+      if (n.editable) score += 4;
+      const area = Math.max(1, n.w || 0) * Math.max(1, n.h || 0);
+      if (area > screenArea / 2) score -= 15;
+      if (score > bestScore) { bestScore = score; best = n; }
+    }
+    return best;
+  }
+
+  function promptText(snap, maxNodes) {
+    maxNodes = maxNodes || 60;
+    let out = "app=" + (snap.packageName || "?") +
+      " screen=" + (snap.screenWidth || 1080) + "x" + (snap.screenHeight || 1920) + "\n";
+    snap.nodes.slice(0, maxNodes).forEach((n, i) => {
+      out += i + ': "' + labelOf(n).slice(0, 60) + '"';
+      const cls = (n.className || "").split(".").pop();
+      if (cls) out += " [" + cls + "]";
+      if (n.clickable) out += " tap";
+      if (n.editable) out += " type";
+      if (n.scrollable) out += " scroll";
+      out += " @(" + (n.x || 0) + "," + (n.y || 0) + ")\n";
+    });
+    return out;
+  }
+
+  function cleanTarget(s) {
+    let t = (s || "").trim();
+    if (t.endsWith(".")) t = t.slice(0, -1);
+    if (t.toLowerCase().endsWith(" please")) t = t.slice(0, -7);
+    t = t.trim().replace(/^["']+|["']+$/g, "");
+    if (t.toLowerCase().startsWith("the ")) t = t.slice(4);
+    return t.trim();
+  }
+
+  function answerFromScreen(question, snap) {
+    const stop = new Set(["what", "where", "when", "who", "why", "how", "which", "is", "are", "the", "a", "an", "in", "on", "of", "to", "do", "does", "can", "i", "me", "my", "please", "find", "show"]);
+    const words = question.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !stop.has(w));
+    if (!words.length) return "";
+    const hits = [...new Set(snap.nodes.map(labelOf).filter((l) => {
+      const ll = l.toLowerCase();
+      return ll && words.some((w) => ll.includes(w));
+    }))].slice(0, 5);
+    return hits.join(" · ");
+  }
+
+  const PROGRESS = new Set(["OPEN_APP", "TAP", "TAP_XY", "TYPE", "TYPE_AND_SEARCH"]);
+
+  function effectiveSegment(goal, history) {
+    const segments = goal.split(/\s+(?:and then|then)\s+|\s+and\s+|,\s+/).map((s) => s.trim()).filter(Boolean);
+    if (segments.length <= 1) return goal;
+    const progress = history.filter((h) => PROGRESS.has(h.action.kind)).length;
+    return segments[Math.min(progress, segments.length - 1)];
+  }
+
+  // Port of RulePlanner.decide.
+  function ruleDecide(goal, snap, history) {
+    history = history || [];
+    const raw = (goal || "").trim().replace(/\s+/g, " ");
+    if (!raw) return null;
+    const g = effectiveSegment(raw, history);
+    const lower = g.toLowerCase();
+    const alreadyTapped = (label) => history.some((h) => h.action.kind === "TAP" && (h.action.target || "").toLowerCase() === label.toLowerCase());
+    const alreadyOpened = (app) => history.some((h) => h.action.kind === "OPEN_APP" && (h.action.target || "").toLowerCase() === app.toLowerCase());
+    const A = (kind, extra) => Object.assign({ kind, target: "", text: "", x: 0, y: 0, ms: 700, direction: "down", answer: "", reason: "" }, extra || {});
+
+    if (lower === "back" || lower === "go back" || lower === "press back") return A("BACK");
+    if (lower === "home" || lower === "go home" || lower === "go to home") return A("HOME");
+    if (lower === "scroll up" || lower === "scroll down" || lower === "scroll")
+      return A("SCROLL", { direction: lower.includes("up") ? "up" : "down" });
+    if (lower === "wait" || lower === "wait a bit") return A("WAIT");
+
+    let m = g.match(/^(open|launch|start|go to|take me to)\s+(.+)$/i);
+    if (m) {
+      const app = cleanTarget(m[2]);
+      if (app && !alreadyOpened(app)) return A("OPEN_APP", { target: app });
+    }
+
+    m = g.match(/^(?:search(?: for| and tap)?|find|look for|google)\s+(.+)$/i);
+    if (m) {
+      const q = cleanTarget(m[1]);
+      if (!q) return null;
+      if (history.some((h) => h.action.kind === "TYPE_AND_SEARCH" && (h.action.text || "").toLowerCase() === q.toLowerCase())) return null;
+      const hit = findNode(snap, q);
+      if (hit && !hit.editable && !alreadyTapped(labelOf(hit))) {
+        const l = labelOf(hit).toLowerCase();
+        if (l === q.toLowerCase() || l.includes(q.toLowerCase())) return A("TAP", { target: labelOf(hit) });
+      }
+      return A("TYPE_AND_SEARCH", { text: q });
+    }
+
+    m = g.match(/^(type|write|enter|input)\s+(.+)$/i);
+    if (m) {
+      const text = m[2].trim().replace(/^["']+|["']+$/g, "");
+      if (text) return A("TYPE", { text });
+    }
+
+    m = g.match(/^(tap|click|press|select|hit|choose)\s+(?:on\s+|the\s+)?(.+)$/i);
+    if (m) {
+      const t = cleanTarget(m[2]);
+      if (!t) return null;
+      const hit = findNode(snap, t);
+      if (hit) {
+        if (alreadyTapped(labelOf(hit))) return null;
+        return A("TAP", { target: labelOf(hit) });
+      }
+      if (alreadyTapped(t)) return null;
+      return A("TAP", { target: t });
+    }
+
+    if (/^(turn on|turn off|toggle)\s+/i.test(g)) {
+      const t = cleanTarget(g.replace(/^(turn on|turn off|toggle)\s+/i, "").toLowerCase());
+      const hit = findNode(snap, t);
+      if (hit && !alreadyTapped(labelOf(hit))) return A("TAP", { target: labelOf(hit) });
+      const s = findNode(snap, "settings");
+      if (s && !alreadyOpened("Settings")) return A("OPEN_APP", { target: "Settings" });
+      return null;
+    }
+
+    const isQuestion = /^(what|where|when|who|why|how|which|is|are|do|does|can)\b/i.test(g);
+    const bare = cleanTarget(g.replace(/\?$/, "").trim());
+    const node = findNode(snap, bare);
+    if (node) {
+      const l = labelOf(node).toLowerCase();
+      const b = bare.toLowerCase();
+      const strong = l === b || l.includes(b) || (l.length >= 2 && b.includes(l));
+      if (isQuestion && !(strong && (node.clickable || node.editable)))
+        return A("DONE", { answer: answerFromScreen(g, snap) || ("I can see: " + labelOf(node)) });
+      if (alreadyTapped(labelOf(node)))
+        return A("DONE", { answer: answerFromScreen(g, snap) || ('Done: tapped "' + labelOf(node) + '".') });
+      return A("TAP", { target: labelOf(node) });
+    }
+    if (isQuestion) {
+      const ans = answerFromScreen(g, snap);
+      if (ans) return A("DONE", { answer: ans });
+    }
+    return null;
+  }
+
+  // Port of MiniJson.parseFlatObject (balanced-brace extraction + flat parse).
+  function extractObject(src) {
+    const start = src.indexOf("{");
+    if (start < 0) return null;
+    let depth = 0, inStr = false, esc = false;
+    for (let i = start; i < src.length; i++) {
+      const c = src[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (c === "\\") esc = true;
+        else if (c === '"') inStr = false;
+        continue;
+      }
+      if (c === '"') inStr = true;
+      else if (c === "{") depth++;
+      else if (c === "}") { depth--; if (depth === 0) return src.slice(start, i + 1); }
+    }
+    return null;
+  }
+
+  function parseFlatObject(src) {
+    const s = extractObject(src);
+    if (!s) return null;
+    let i = 0;
+    const skipWs = () => { while (i < s.length && /\s/.test(s[i])) i++; };
+    function parseString() {
+      if (s[i] !== '"') return null;
+      i++;
+      let out = "";
+      while (i < s.length) {
+        const c = s[i++];
+        if (c === '"') return out;
+        if (c === "\\") {
+          if (i >= s.length) return null;
+          const e = s[i++];
+          if (e === "n") out += "\n";
+          else if (e === "t") out += "\t";
+          else if (e === "r") out += "\r";
+          else if (e === "u") { out += String.fromCharCode(parseInt(s.slice(i, i + 4), 16)); i += 4; }
+          else out += e;
+        } else out += c;
+      }
+      return null;
+    }
+    skipWs();
+    if (s[i] !== "{") return null;
+    i++;
+    const out = {};
+    while (true) {
+      skipWs();
+      if (s[i] === "}") { i++; break; }
+      const key = parseString();
+      if (key === null) return null;
+      skipWs();
+      if (s[i] !== ":") return null;
+      i++; skipWs();
+      let value;
+      if (s[i] === '"') { value = parseString(); if (value === null) return null; }
+      else if (s.startsWith("true", i)) { i += 4; value = true; }
+      else if (s.startsWith("false", i)) { i += 5; value = false; }
+      else if (s.startsWith("null", i)) { i += 4; value = ""; }
+      else {
+        const start = i;
+        while (i < s.length && /[0-9eE+\-.]/.test(s[i])) i++;
+        value = parseFloat(s.slice(start, i));
+        if (Number.isNaN(value)) return null;
+      }
+      out[key] = value;
+      skipWs();
+      if (s[i] === ",") { i++; continue; }
+      if (s[i] === "}") { i++; break; }
+      return null;
+    }
+    return out;
+  }
+
+  // Port of ActionParser.parse.
+  function parseAction(raw) {
+    const m = parseFlatObject(raw || "");
+    if (!m) return null;
+    const str = (k) => (typeof m[k] === "string" ? m[k] : "");
+    const num = (k) => (typeof m[k] === "number" ? Math.trunc(m[k]) : 0);
+    const A = (kind, extra) => Object.assign({ kind, target: "", text: "", x: 0, y: 0, ms: 700, direction: "down", answer: "", reason: "" }, extra || {});
+    switch (str("action").toLowerCase().trim()) {
+      case "tap": case "click": case "press": case "select": {
+        const t = str("target") || str("text");
+        if (!t && !num("x") && !num("y")) return null;
+        return t ? A("TAP", { target: t }) : A("TAP_XY", { x: num("x"), y: num("y") });
+      }
+      case "tap_xy": case "tap_at": return A("TAP_XY", { x: num("x"), y: num("y") });
+      case "type": case "type_text": case "set_text": return A("TYPE", { text: str("text") || str("target") });
+      case "type_and_search": case "search": case "search_and_tap": return A("TYPE_AND_SEARCH", { text: str("text") || str("target") });
+      case "open_app": case "open": case "launch": return A("OPEN_APP", { target: str("app") || str("target") || str("text") });
+      case "scroll": return A("SCROLL", { direction: str("direction") || "down" });
+      case "swipe": return A("SWIPE", { direction: str("direction") || "down" });
+      case "back": return A("BACK");
+      case "home": return A("HOME");
+      case "wait": { const ms = Math.min(5000, Math.max(100, num("ms"))) || 800; return A("WAIT", { ms }); }
+      case "done": case "answer": case "finish": return A("DONE", { answer: str("answer") || str("text") || str("target") });
+      case "stop": case "give_up": case "cannot": return A("STOP", { reason: str("reason") || str("answer") || "model stopped" });
+      default: return null;
+    }
+  }
+
+  function isStopCommand(goal) {
+    const g = (goal || "").trim().toLowerCase();
+    return g === "stop" || g === "cancel" || g === "never mind" || g === "nevermind" || g.startsWith("stop ");
+  }
+
+  function describe(a) {
+    switch (a.kind) {
+      case "TAP": return 'tap "' + a.target + '"';
+      case "TAP_XY": return "tap (" + a.x + "," + a.y + ")";
+      case "TYPE": return 'type "' + a.text + '"';
+      case "TYPE_AND_SEARCH": return 'search "' + a.text + '"';
+      case "OPEN_APP": return 'open app "' + a.target + '"';
+      case "SCROLL": return "scroll " + a.direction;
+      case "SWIPE": return "swipe " + a.direction;
+      case "BACK": return "back";
+      case "HOME": return "home";
+      case "WAIT": return "wait " + a.ms + "ms";
+      case "DONE": return "done: " + a.answer;
+      case "STOP": return "stop: " + a.reason;
+      default: return "nothing";
+    }
+  }
+
+  const api = {
+    labelOf, isSearchBox, findNode, promptText, cleanTarget,
+    answerFromScreen, ruleDecide, parseAction, parseFlatObject,
+    isStopCommand, describe, effectiveSegment,
+    SYSTEM_PROMPT:
+      "You are the brain of OpenDive, an agent that operates an Android phone. " +
+      "You see a text snapshot of the screen: numbered nodes with label, type, and centre coordinates. " +
+      "Output ONLY one JSON object, no prose, no markdown. Allowed forms:\n" +
+      "{\"action\":\"tap\",\"target\":\"<exact visible label>\"}\n" +
+      "{\"action\":\"tap_xy\",\"x\":<int>,\"y\":<int>}\n" +
+      "{\"action\":\"type\",\"text\":\"<text to type into the focused box>\"}\n" +
+      "{\"action\":\"type_and_search\",\"text\":\"<query to type in a search box and submit>\"}\n" +
+      "{\"action\":\"open_app\",\"app\":\"<app name>\"}\n" +
+      "{\"action\":\"scroll\",\"direction\":\"up\"|\"down\"}\n" +
+      "{\"action\":\"back\"}\n{\"action\":\"home\"}\n" +
+      "{\"action\":\"done\",\"answer\":\"<short answer for the user>\"}\n" +
+      "{\"action\":\"stop\",\"reason\":\"<why you cannot continue>\"}\n" +
+      "Rules: prefer tap with a label copied exactly from the screen. " +
+      "Do NOT invent labels that are not visible. " +
+      "Never tap anything labelled pay, buy, purchase, subscribe, send money or transfer. " +
+      "If the goal is already achieved on this screen, reply done with a one-line answer. " +
+      "If the needed control is not visible, scroll instead of guessing."
+  };
+
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  global.Planner = api;
+})(typeof window !== "undefined" ? window : globalThis);

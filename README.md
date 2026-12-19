@@ -1,1 +1,128 @@
-# Minecraft
+# OpenDive — a free, open-source Skydive alternative for phones
+
+**Tell your phone what to do. It does it.**
+
+Speak or type a goal — *“Open Clock and tap Timer”*, *“Search ramen near me”*,
+*“What's the cheapest ramen on this menu?”* — and OpenDive reads the controls on
+screen, taps/types/scrolls for you, shows a floating pearl while it works, and
+stops instantly when you tap the red square (or say **stop**).
+
+OpenAI's Skydive (voice + screen control) is desktop-only so far, and the
+unofficial Android ports need a paid ChatGPT account and cloud inference.
+OpenDive is the free, open-source, phone-first version:
+
+- **No account. No cloud. No cost.** Runs 100% on-device or against *your own* local model server.
+- **Works with no model at all** — a built-in offline rule engine handles everyday commands (`open Clock`, `tap Timer`, `search …`, `turn on Wi-Fi`, `go back`, questions answered from visible text) with zero latency.
+- **Bring your own small open-source model** — any OpenAI-compatible API: Ollama, llama.cpp (even *on the phone* via Termux), LM Studio, this repo's proxy server, or a free-tier cloud key. Recommended: Qwen2.5 1.5B–3B instruct (Q4). See [`docs/MODELS.md`](docs/MODELS.md).
+- **Private by design** — the agent reads the accessibility tree (labels + coordinates), not screenshots shipped to a server. Nothing leaves your devices unless you point it at a cloud endpoint yourself.
+- **Safe** — it refuses to tap payment controls (`Pay`, `Buy now`, `Subscribe`, `Transfer`…), caps steps, detects stuck loops, and the red pearl stop always wins.
+
+## Try it right now (web simulator)
+
+The repo includes a runnable simulator of the phone + agent (same planner logic as the app):
+
+```bash
+python3 -m http.server 8000
+# open http://localhost:8000/demo/
+```
+
+Pick a goal chip, hit **▶ Go**, and watch the pearl tap through fake screens.
+You can also point the simulator's model settings at your own Ollama/llama.cpp.
+
+## Get the Android app
+
+1. **Easiest:** open the repo's **Actions** tab → latest *Build OpenDive APK* run → download `opendive-debug-apk` artifact → install on the phone (allow “install from this source”). GitHub Actions builds it free on every push.
+2. **From source:** open `android/` in Android Studio (no dependencies to fetch beyond the SDK — the app uses only the Android framework) and Run. Or headless:
+   ```bash
+   cd android && gradle wrapper --gradle-version 8.7   # once, if wrapper missing
+   ./gradlew assembleDebug                              # APK: app/build/outputs/apk/debug/app-debug.apk
+   ./gradlew testDebugUnitTest                          # planner/agent unit tests
+   ```
+   Needs JDK 17 + Android SDK 34. (CI config: [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml).)
+
+### One-time setup in the app
+
+1. **Enable Accessibility** — OpenDive's “Setup 1” button opens Android Accessibility settings; turn on **OpenDive Control**. This is what lets it see labels and tap/type (same mechanism every phone agent uses).
+2. **Allow the overlay** — “Setup 2” grants the floating pearl (status dot + red stop square).
+3. **(Optional) connect a model** — pick a preset in the app (Ollama on PC / llama.cpp on this phone / LM Studio), or untick *Use model* for rules-only.
+4. Type or 🎤 dictate a goal, tap **▶ Go**, then go Home and watch it work.
+
+Requires Android 8.0+ (API 26). ARM64 recommended for best results with on-phone models.
+
+## Commands that work with no model
+
+| Say | What happens |
+|---|---|
+| `open Clock` | Launches the app (matched by name) |
+| `open Clock and tap Timer` | Compound goals run step-by-step |
+| `tap Timer` / `click Settings` | Taps the matching visible control |
+| `search ramen near me` | Types into the search box and submits, or taps a visible result |
+| `type hello world` | Types into the focused/first editable box |
+| `turn on Wi-Fi` | Taps the Wi-Fi toggle (opens Settings first if needed) |
+| `where is the timer?` | Answers from visible screen text |
+| `scroll down` · `go back` · `go home` · `wait` | Navigation primitives |
+| `stop` | Cancels the run immediately |
+
+When rules don't know a step, OpenDive asks your model: it sends a compact text
+snapshot of the screen (`"Timer" [TextView] tap @(540,400)`) plus the goal and
+history, and the model replies with **one JSON action**
+(`{"action":"tap","target":"Timer"}`). The full contract is in
+[`ModelPlanner.kt`](android/app/src/main/java/com/opendive/app/ModelPlanner.kt).
+
+## Local API server (`server/`)
+
+Don't want three different addresses? Run the included stdlib-only proxy:
+
+```bash
+python3 server/opendive_server.py     # auto-detects Ollama (11434) / llama.cpp (8080) / LM Studio (1234)
+# → point the app at http://YOUR-PC-IP:8765/v1
+python3 server/test_server.py         # its test suite (fake backend, no downloads)
+```
+
+Endpoints: `GET /health`, `GET /v1/models` (real backend models, else recommended free presets), `POST /v1/chat/completions` (with SSE streaming passthrough), all with CORS open for LAN use.
+
+## How it works
+
+```
+You ──goal──▶ AgentEngine ──▶ RulePlanner (offline, instant) ──known?──▶ act
+                    │                                 │ no
+                    │                                 ▼
+                    │                        ModelPlanner ──HTTP──▶ your Ollama/llama.cpp/LM Studio
+                    │                                 ▲                    │
+                    └──────one JSON action────────────┴────────────────────┘
+                                    │
+        ScreenDriver (AccessibilityService): snapshot labels/coords/flags ⇄ tap/type/scroll/open-app
+```
+
+Most steps never touch a model: the accessibility tree is read directly and the
+matching control tapped — that's how local Skydive-style agents stay fast.
+Small 1.5B–3B models only handle the genuinely ambiguous steps, which is why
+tiny free models are good enough. Full design notes: [`docs/MODELS.md`](docs/MODELS.md) (models) and the Kotlin sources under `android/app/src/main/java/com/opendive/app/`.
+
+## Project layout
+
+```
+android/   Kotlin Android app (zero runtime dependencies) + JUnit tests
+server/    Python stdlib OpenAI-compatible proxy + tests
+demo/      Web simulator (planner.js is a tested port of the Kotlin core)
+docs/      MODELS.md — which free models to run, and where
+```
+
+## Tests
+
+```bash
+node demo/test_planner.js        # planner logic (mirrors the Kotlin tests)
+python3 server/test_server.py    # API proxy against a fake backend
+cd android && ./gradlew testDebugUnitTest   # Kotlin core: RulePlanner, JSON parser, agent loop, safety
+```
+
+## Honest limitations
+
+- It's an accessibility-driven agent: apps that hide their controls from the accessibility tree (some games/custom canvases) need the vision model path or manual help — the app says so instead of guessing.
+- Small models occasionally emit invalid actions; the parser rejects them and the rule engine carries on where it can.
+- The debug APK is signed with the debug key (fine for personal sideloading). Build a release key for distribution.
+- Automation can tap the wrong look-alike control; the pearl **■** is always one tap away, and payment taps are blocked by design.
+
+## Licence
+
+MIT — see [`LICENSE`](LICENSE). Models referenced are by their respective authors (see each model card).

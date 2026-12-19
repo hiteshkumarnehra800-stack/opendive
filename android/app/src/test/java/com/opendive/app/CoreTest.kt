@@ -1,0 +1,192 @@
+package com.opendive.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CoreTest {
+
+    private fun clockScreen() = ScreenSnapshot(
+        packageName = "com.android.deskclock", screenWidth = 1080, screenHeight = 1920,
+        nodes = listOf(
+            UiNode(text = "Clock", x = 100, y = 100),
+            UiNode(text = "Alarm", x = 200, y = 400, clickable = true),
+            UiNode(text = "Timer", x = 540, y = 400, clickable = true),
+            UiNode(text = "Stopwatch", x = 880, y = 400, clickable = true),
+            UiNode(text = "World Clock", x = 300, y = 700, clickable = true),
+            UiNode(text = "00:00", x = 540, y = 900),
+            UiNode(text = "", desc = "Settings", x = 980, y = 100, clickable = true)
+        )
+    )
+
+    private fun searchScreen() = ScreenSnapshot(
+        packageName = "com.example.food", screenWidth = 1080, screenHeight = 1920,
+        nodes = listOf(
+            UiNode(text = "Search restaurants", desc = "Search box", className = "android.widget.EditText", editable = true, x = 540, y = 200),
+            UiNode(text = "Ramen-ya · ₹", x = 400, y = 500)
+        )
+    )
+
+    // ---- RulePlanner -------------------------------------------------------
+
+    @Test fun openAppRule() {
+        val a = RulePlanner.decide("open Clock", clockScreen(), emptyList())
+        assertEquals(Action.Kind.OPEN_APP, a?.kind); assertEquals("Clock", a?.target)
+    }
+
+    @Test fun tapRuleFindsTimerNotWorldClock() {
+        val a = RulePlanner.decide("tap Timer", clockScreen(), emptyList())
+        assertEquals(Action.Kind.TAP, a?.kind); assertEquals("Timer", a?.target)
+    }
+
+    @Test fun bareQuestionAnsweredFromScreen() {
+        val a = RulePlanner.decide("what time is it?", clockScreen(), emptyList())
+        // "time" does not literally appear; planner should give no action, model may answer.
+        assertTrue(a == null || a.kind == Action.Kind.DONE)
+    }
+
+    @Test fun searchRuleTypesWhenNoMatchVisible() {
+        val a = RulePlanner.decide("search for ramen near me", searchScreen(), emptyList())
+        assertEquals(Action.Kind.TYPE_AND_SEARCH, a?.kind)
+        assertEquals("ramen near me", a.text)
+    }
+
+    @Test fun typeRule() {
+        val a = RulePlanner.decide("type hello world", searchScreen(), emptyList())
+        assertEquals(Action.Kind.TYPE, a?.kind); assertEquals("hello world", a.text)
+    }
+
+    @Test fun backAndHomeRules() {
+        assertEquals(Action.Kind.BACK, RulePlanner.decide("go back", clockScreen(), emptyList())?.kind)
+        assertEquals(Action.Kind.HOME, RulePlanner.decide("go home", clockScreen(), emptyList())?.kind)
+    }
+
+    @Test fun answerFromScreenCollectsMatches() {
+        val ans = RulePlanner.answerFromScreen("where is the timer?", clockScreen())
+        assertTrue(ans.contains("Timer"))
+    }
+
+    @Test fun compoundGoalOpenThenTap() {
+        val h1 = listOf(Step(Action(Action.Kind.OPEN_APP, target = "Clock"), "x", "y"))
+        val a = RulePlanner.decide("open Clock and tap Timer", clockScreen(), h1)
+        assertEquals(Action.Kind.TAP, a?.kind); assertEquals("Timer", a?.target)
+    }
+
+    @Test fun questionIsAnsweredNotTappedOnWeakWordMatch() {
+        val menu = ScreenSnapshot(nodes = listOf(
+            UiNode(text = "Ramen-ya", x = 100, y = 100),
+            UiNode(text = "Ramen · ₹300 · 4.6★", x = 300, y = 300),
+            UiNode(text = "Cheapest ramen on this menu: ₹300", x = 500, y = 500),
+            UiNode(text = "Choose ramen", x = 700, y = 700, clickable = true)
+        ))
+        val a = RulePlanner.decide("what is the cheapest ramen on this menu?", menu, emptyList())
+        assertEquals(Action.Kind.DONE, a?.kind)
+        assertTrue(a?.answer?.contains("₹300") == true)
+    }
+
+    @Test fun repeatedTapFallsThroughToModel() {
+        val h = listOf(Step(Action(Action.Kind.TAP, target = "Timer"), "x", "y"))
+        assertNull(RulePlanner.decide("tap Timer", clockScreen(), h))
+    }
+
+    @Test fun stopWords() {
+        assertTrue(RulePlanner.isStopCommand("stop"))
+        assertTrue(RulePlanner.isStopCommand("Stop"))
+        assertTrue(!RulePlanner.isStopCommand("open Stopwatch"))
+    }
+
+    // ---- Snapshot.find ------------------------------------------------------
+
+    @Test fun findExactBeatsContains() {
+        val n = clockScreen().find("Timer")
+        assertEquals("Timer", n?.label())
+    }
+
+    @Test fun findByContentDescription() {
+        val n = clockScreen().find("settings")
+        assertEquals("Settings", n?.label())
+    }
+
+    @Test fun findIgnoresDisabled() {
+        val s = ScreenSnapshot(nodes = listOf(UiNode(text = "Timer", clickable = true, enabled = false)))
+        assertNull(s.find("Timer"))
+    }
+
+    @Test fun promptTextMentionsTapAndCoords() {
+        val t = clockScreen().toPromptText()
+        assertTrue(t.contains("Timer")); assertTrue(t.contains("@(540,400)")); assertTrue(t.contains("tap"))
+    }
+
+    // ---- ActionParser / MiniJson -------------------------------------------
+
+    @Test fun parseTapJson() {
+        val a = ActionParser.parse("{\"action\":\"tap\",\"target\":\"Timer\"}")
+        assertEquals(Action.Kind.TAP, a?.kind); assertEquals("Timer", a?.target)
+    }
+
+    @Test fun parseJsonInsideProseAndFences() {
+        val a = ActionParser.parse("Sure!\n```json\n{\"action\":\"open_app\",\"app\":\"Clock\"}\n```\n")
+        assertEquals(Action.Kind.OPEN_APP, a?.kind); assertEquals("Clock", a?.target)
+    }
+
+    @Test fun parseDoneAnswer() {
+        val a = ActionParser.parse("{\"action\":\"done\",\"answer\":\"Cheapest ramen is Ramen-ya at ₹300\"}")
+        assertEquals(Action.Kind.DONE, a?.kind); assertTrue(a?.answer?.contains("₹") == true)
+    }
+
+    @Test fun parseGarbageReturnsNull() {
+        assertNull(ActionParser.parse("I think you should tap the button"))
+        assertNull(ActionParser.parse("{\"action\":\"unknown\"}"))
+        assertNull(ActionParser.parse(""))
+    }
+
+    @Test fun parseEscapedQuotesInText() {
+        val a = ActionParser.parse("{\"action\":\"type\",\"text\":\"say \\\"hi\\\"\"}")
+        assertEquals("say \"hi\"", a?.text)
+    }
+
+    // ---- AgentEngine with fake driver ---------------------------------------
+
+    private class FakeDriver(
+        private val screens: List<ScreenSnapshot>,
+        private val openOk: Boolean = true
+    ) : ScreenDriver {
+        var idx = 0; val performed = mutableListOf<Action>()
+        override fun snapshot() = screens[minOf(idx, screens.lastIndex)]
+        override fun perform(action: Action): Boolean { performed.add(action); idx++; return true }
+        override fun openApp(name: String): Boolean { performed.add(Action(Action.Kind.OPEN_APP, target = name)); idx++; return openOk }
+    }
+
+    @Test fun engineTapsThenModelFinishes() {
+        val clock2 = ScreenSnapshot(packageName = "com.android.deskclock", nodes = listOf(
+            UiNode(text = "Timer", x = 540, y = 400, clickable = true),
+            UiNode(text = "00:05:00", x = 540, y = 800)
+        ))
+        val driver = FakeDriver(listOf(clockScreen(), clock2))
+        val model = ModelPlanner(object : ChatClient {
+            override fun complete(system: String, user: String): String =
+                "{\"action\":\"done\",\"answer\":\"Timer screen is open\"}"
+        })
+        val engine = AgentEngine(driver, listOf(RulePlanner.asPlanner, model), sleepMs = {})
+        val r = engine.run("tap Timer", maxSteps = 5)
+        assertTrue(r.success); assertEquals("Timer screen is open", r.answer)
+        assertTrue(driver.performed.any { it.kind == Action.Kind.TAP && it.target == "Timer" })
+    }
+
+    @Test fun engineSafetyBlocksPaymentTap() {
+        val pay = ScreenSnapshot(nodes = listOf(UiNode(text = "Pay now", clickable = true, x = 10, y = 10)))
+        val driver = FakeDriver(listOf(pay))
+        val engine = AgentEngine(driver, listOf(RulePlanner.asPlanner), sleepMs = {})
+        val r = engine.run("tap Pay now", maxSteps = 3)
+        assertTrue(!r.success); assertEquals("safety", r.stoppedReason)
+        assertTrue(driver.performed.isEmpty())
+    }
+
+    @Test fun engineCancellation() {
+        val driver = FakeDriver(listOf(clockScreen()))
+        val engine = AgentEngine(driver, listOf(RulePlanner.asPlanner), sleepMs = {})
+        val r = engine.run("tap Timer", maxSteps = 5) { true }
+        assertEquals("cancelled", r.stoppedReason)
+    }
+}
