@@ -17,6 +17,15 @@ OpenDive is the free, open-source, phone-first version:
 - **Private by design** — the agent reads the accessibility tree (labels + coordinates), not screenshots shipped to a server. Nothing leaves your devices unless you point it at a cloud endpoint yourself.
 - **Safe** — it refuses to tap payment controls (`Pay`, `Buy now`, `Subscribe`, `Transfer`…), caps steps, detects stuck loops, and the red pearl stop always wins.
 
+### What's new in v0.3 — zero-wait speed
+
+- **No fixed sleeps:** after each action the agent polls the screen every 50 ms and moves on the moment the screen has *changed and stabilised* (~150–200 ms typical, vs. a fixed 650 ms before). Slow screens (app launches, search) get a longer adaptive window — never a blind timer.
+- **Streaming model replies:** chat requests now stream (`stream: true`) and the agent acts **as soon as a complete JSON action has arrived**, without waiting for `[DONE]` or connection close. Servers that ignore streaming still work (plain-JSON fallback).
+- **Live voice:** 🎤 uses partial speech results — your words appear in the goal box *as you speak*, with the system recognizer as fallback.
+- **Snappier pearl cursor:** glide time cut to ~200 ms with the tap landing right behind it.
+
+Honest bound: rules-only steps are now frame-fast; model steps are bounded by first-token latency of your provider (local small models and Arena both stream). Nothing artificial is added on top.
+
 ### What's new in v0.2
 
 - **👀 Vision eyes** — optionally attach a downscaled JPEG screenshot to model requests (Accessibility `takeScreenshot`, Android 11+) for vision-capable models: an Arena vision model or local `qwen2.5vl`. Toggle: *Attach screenshot for vision models*.

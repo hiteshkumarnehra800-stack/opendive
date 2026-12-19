@@ -129,7 +129,7 @@ class OverlayService : Service() {
                 cursorDot?.animate()
                     ?.translationX(xPx - dotSize / 2f)
                     ?.translationY(yPx - dotSize / 2f)
-                    ?.setDuration(280)
+                    ?.setDuration(200)
                     ?.start()
             }
         }

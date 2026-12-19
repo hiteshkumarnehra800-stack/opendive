@@ -268,6 +268,29 @@ class CoreTest {
         assertTrue(driver.performed.isEmpty())
     }
 
+    @Test fun engineWaitsForScreenChangeNotFixedDelay() {
+        // Zero-wait proof: total slept time for a tap that changes the
+        // screen must be far below the old fixed 650ms post-action sleep.
+        val clock2 = ScreenSnapshot(packageName = "com.android.deskclock", nodes = listOf(
+            UiNode(text = "Timer", x = 540, y = 400, clickable = true),
+            UiNode(text = "00:05:00", x = 540, y = 800)
+        ))
+        val driver = FakeDriver(listOf(clockScreen(), clock2))
+        var sleptMs = 0L
+        val engine = AgentEngine(driver, listOf(RulePlanner.asPlanner), sleepMs = { sleptMs += it })
+        val r = engine.run("tap Timer", maxSteps = 3)
+        assertTrue(r.success)
+        assertTrue("expected adaptive settle << 650ms fixed sleep, slept=$sleptMs", sleptMs < 400)
+    }
+
+    @Test fun extractDeltaContentFromSseChunk() {
+        val chunk = """{"id":"x","choices":[{"index":0,"delta":{"content":"{\"action\":"}}]}"""
+        assertEquals("{\"action\":", HttpChatClient.extractDeltaContent(chunk))
+        // Non-delta chunks yield empty/null without crashing.
+        assertEquals("", HttpChatClient.extractDeltaContent("""{"choices":[{"delta":{"role":"assistant"}}]}"""))
+        assertNull(HttpChatClient.extractDeltaContent("""{"error":{"message":"nope"}}"""))
+    }
+
     @Test fun engineCancellation() {
         val driver = FakeDriver(listOf(clockScreen()))
         val engine = AgentEngine(driver, listOf(RulePlanner.asPlanner), sleepMs = {})

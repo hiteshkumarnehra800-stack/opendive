@@ -61,22 +61,52 @@ class HttpChatClient(
                 .put("model", model)
                 .put("temperature", 0)
                 .put("max_tokens", 220)
+                .put("stream", true)
                 .put("messages", JSONArray()
                     .put(JSONObject().put("role", "system").put("content", system))
                     .put(JSONObject().put("role", "user").put("content", userContent)))
             OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
 
             val code = conn.responseCode
-            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                ?.bufferedReader()?.use { it.readText() } ?: ""
             if (code !in 200..299) {
-                lastError = describeError(code, text, conn)
-                null
-            } else JSONObject(text)
-                .optJSONArray("choices")?.optJSONObject(0)
-                ?.optJSONObject("message")?.optString("content")
-                ?.takeIf { it.isNotBlank() }
-                ?: run { lastError = "empty or malformed response from $baseUrl"; null }
+                val errText = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                lastError = describeError(code, errText, conn)
+                return null
+            }
+            // Streaming path: accumulate SSE deltas and return the moment a
+            // complete JSON action has arrived — no waiting for [DONE].
+            // Servers that ignore `stream` return plain JSON, handled below.
+            val rawBody = StringBuilder()
+            val streamed = StringBuilder()
+            var sawSse = false
+            val startedAt = System.currentTimeMillis()
+            conn.inputStream.bufferedReader().use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (System.currentTimeMillis() - startedAt > timeoutMs) break
+                    val trimmed = line.trim()
+                    if (trimmed.startsWith("data:")) {
+                        sawSse = true
+                        val payload = trimmed.removePrefix("data:").trim()
+                        if (payload == "[DONE]") break
+                        val delta = extractDeltaContent(payload)
+                        if (!delta.isNullOrEmpty()) streamed.append(delta)
+                        if (ActionParser.parse(streamed.toString()) != null) return streamed.toString()
+                    } else if (trimmed.isNotEmpty()) {
+                        rawBody.append(line)
+                    }
+                }
+            }
+            if (sawSse) {
+                streamed.toString().takeIf { it.isNotBlank() }
+                    ?: run { lastError = "empty streamed response from $baseUrl"; null }
+            } else {
+                JSONObject(rawBody.toString())
+                    .optJSONArray("choices")?.optJSONObject(0)
+                    ?.optJSONObject("message")?.optString("content")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: run { lastError = "empty or malformed response from $baseUrl"; null }
+            }
         } catch (e: Exception) {
             lastError = "could not reach $baseUrl (${e.message})"
             null
@@ -181,6 +211,13 @@ class HttpChatClient(
             return m.groupValues[1]
                 .replace("\\\"", "\"").replace("\\n", " ").replace("\\\\", "\\")
                 .trim().takeIf { it.isNotEmpty() }
+        }
+
+        /** Text delta from one SSE `data:` payload (OpenAI streaming shape). */
+        fun extractDeltaContent(ssePayload: String): String? {
+            val deltaIdx = ssePayload.indexOf("\"delta\"")
+            if (deltaIdx < 0) return null
+            return extractJsonStringField(ssePayload.substring(deltaIdx), "content") ?: ""
         }
 
         /** Model ids from a `GET /v1/models` payload, in endpoint order. */

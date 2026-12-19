@@ -159,12 +159,12 @@ class DiveAccessibilityService : AccessibilityService(), ScreenDriver {
             val live = pairs.firstOrNull { it.first == wanted }?.second ?: return false
             val (cx, cy) = liveCenter(live)
             AgentBus.moveCursor(cx, cy) // pearl glides to the target first
-            Thread.sleep(180)
+            Thread.sleep(110)
             tapNode(live) || gesture(cx, cy)
         }
         Action.Kind.TAP_XY -> {
             AgentBus.moveCursor(action.x, action.y)
-            Thread.sleep(180)
+            Thread.sleep(110)
             gesture(action.x, action.y)
         }
         Action.Kind.EXPAND_QUICK_SETTINGS -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
@@ -259,7 +259,7 @@ class DiveAccessibilityService : AccessibilityService(), ScreenDriver {
         val hit = pairs.firstOrNull { it.first.label().contains(target, ignoreCase = true) } ?: return false
         val (x, y) = liveCenter(hit.second)
         AgentBus.moveCursor(x, y)
-        Thread.sleep(180)
+        Thread.sleep(110)
         return gesture(x, y)
     }
 
