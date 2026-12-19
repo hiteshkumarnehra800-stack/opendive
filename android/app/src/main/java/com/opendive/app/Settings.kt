@@ -29,6 +29,11 @@ class Settings(context: Context) {
         get() = prefs.getInt("max_steps", 12)
         set(v) = prefs.edit().putInt("max_steps", v).apply()
 
+    /** Attach a JPEG screenshot to model requests (vision models only). */
+    var attachScreenshot: Boolean
+        get() = prefs.getBoolean("attach_screenshot", false)
+        set(v) = prefs.edit().putBoolean("attach_screenshot", v).apply()
+
     companion object {
         // Default: Ollama's OpenAI-compatible endpoint on the same machine.
         // On a phone, point this at your PC's LAN IP or at llama.cpp in Termux.
@@ -62,9 +67,17 @@ object AgentBus {
     var logListener: ((String) -> Unit)? = null
     var statusListener: ((String) -> Unit)? = null
 
+    /** Pearl-cursor listener: (xPx, yPx) on the full screen. */
+    var cursorListener: ((Int, Int) -> Unit)? = null
+
     fun log(line: String) {
         status = line
         logListener?.invoke(line)
         statusListener?.invoke(line)
+    }
+
+    /** Glide the floating pearl cursor to a tap target (Skydive-style hint). */
+    fun moveCursor(xPx: Int, yPx: Int) {
+        cursorListener?.invoke(xPx, yPx)
     }
 }

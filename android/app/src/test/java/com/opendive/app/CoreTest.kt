@@ -90,6 +90,65 @@ class CoreTest {
         assertNull(RulePlanner.decide("tap Timer", clockScreen(), h))
     }
 
+    @Test fun recipeSelfieOpensCameraThenTapsShutter() {
+        // Regression: on the home screen, "Photos" must not be mistaken for the shutter.
+        val home = ScreenSnapshot(packageName = "com.android.launcher", nodes = listOf(
+            UiNode(text = "Photos", desc = "Photos app", clickable = true),
+            UiNode(text = "Clock", desc = "Clock app", clickable = true)
+        ))
+        val h = RulePlanner.decide("take a selfie", home, emptyList())
+        assertEquals(Action.Kind.OPEN_APP, h?.kind); assertEquals("Camera", h?.target)
+        val a = RulePlanner.decide("take a selfie", clockScreen(), emptyList())
+        assertEquals(Action.Kind.OPEN_APP, a?.kind); assertEquals("Camera", a?.target)
+        val cam = ScreenSnapshot(packageName = "com.android.camera", nodes = listOf(
+            UiNode(text = "Take photo", desc = "Shutter", x = 540, y = 1400, clickable = true)
+        ))
+        val hist = listOf(Step(Action(Action.Kind.OPEN_APP, target = "Camera"), "x", "y"))
+        val b = RulePlanner.decide("take a selfie", cam, hist)
+        assertEquals(Action.Kind.TAP, b?.kind); assertEquals("Take photo", b?.target)
+        val c = RulePlanner.decide("take a selfie", cam, hist + Step(Action(Action.Kind.TAP, target = "Take photo"), "x", "y"))
+        assertEquals(Action.Kind.DONE, c?.kind)
+    }
+
+    @Test fun recipeTimerStages() {
+        val home = ScreenSnapshot(packageName = "com.android.launcher", nodes = listOf(UiNode(text = "Home")))
+        val a = RulePlanner.decide("set a timer for 5 minutes", home, emptyList())
+        assertEquals(Action.Kind.OPEN_APP, a?.kind); assertEquals("Clock", a?.target)
+        val hist = listOf(Step(Action(Action.Kind.OPEN_APP, target = "Clock"), "x", "y"))
+        val b = RulePlanner.decide("set a timer for 5 minutes", clockScreen(), hist)
+        assertEquals(Action.Kind.TAP, b?.kind); assertEquals("Timer", b?.target)
+        val timerScr = ScreenSnapshot(packageName = "com.android.deskclock", nodes = listOf(
+            UiNode(text = "Timer", clickable = true),
+            UiNode(text = "Duration", className = "android.widget.EditText", editable = true),
+            UiNode(text = "Start", clickable = true)
+        ))
+        val hist2 = hist + Step(Action(Action.Kind.TAP, target = "Timer"), "x", "y")
+        val c = RulePlanner.decide("set a timer for 5 minutes", timerScr, hist2)
+        assertEquals(Action.Kind.TYPE, c?.kind); assertEquals("05:00", c?.text)
+        val d = RulePlanner.decide("set a timer for 5 minutes", timerScr,
+            hist2 + Step(Action(Action.Kind.TYPE, text = "05:00"), "x", "y"))
+        assertEquals(Action.Kind.TAP, d?.kind); assertEquals("Start", d?.target)
+    }
+
+    @Test fun recipeFlashlightExpandsQuickSettingsThenTaps() {
+        val a = RulePlanner.decide("turn on the flashlight", clockScreen(), emptyList())
+        assertEquals(Action.Kind.EXPAND_QUICK_SETTINGS, a?.kind)
+        val qs = ScreenSnapshot(packageName = "com.android.systemui", nodes = listOf(
+            UiNode(text = "Flashlight", clickable = true)
+        ))
+        val b = RulePlanner.decide("turn on the flashlight", qs,
+            listOf(Step(Action(Action.Kind.EXPAND_QUICK_SETTINGS), "x", "y")))
+        assertEquals(Action.Kind.TAP, b?.kind); assertEquals("Flashlight", b?.target)
+        assertEquals(Action.Kind.EXPAND_QUICK_SETTINGS,
+            ActionParser.parse("{\"action\":\"expand_quick_settings\"}")?.kind)
+    }
+
+    @Test fun snapshotPromptNotesAttachedScreenshot() {
+        val s = ScreenSnapshot(nodes = listOf(UiNode(text = "Timer", clickable = true)), imageBase64 = "abc123")
+        assertTrue(s.hasImage)
+        assertTrue(s.toPromptText().contains("screenshot of this screen is attached"))
+    }
+
     @Test fun stopWords() {
         assertTrue(RulePlanner.isStopCommand("stop"))
         assertTrue(RulePlanner.isStopCommand("Stop"))

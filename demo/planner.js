@@ -141,6 +141,69 @@
       return A("TAP", { target: t });
     }
 
+    // --- recipes: take a photo / set a timer / flashlight (mirror of Kotlin) ---
+    {
+      const tappedL = (label) => history.some((h) => h.action.kind === "TAP" && (h.action.target || "").toLowerCase() === label.toLowerCase());
+      const openedL = (app) => history.some((h) => h.action.kind === "OPEN_APP" && (h.action.target || "").toLowerCase() === app.toLowerCase());
+      if ((lower.includes("photo") || lower.includes("selfie") || lower.includes("picture")) &&
+          (lower.includes("take") || lower.includes("snap") || lower.includes("selfie"))) {
+        const shutter = ["Take photo", "Shutter", "Capture"].map((cand) => {
+          const c = cand.toLowerCase();
+          return snap.nodes.find((n) => {
+            const l = labelOf(n).toLowerCase();
+            const d = (n.desc || "").toLowerCase();
+            return l === c || l.includes(c) || d === c || d.includes(c);
+          });
+        }).find(Boolean);
+        if (shutter) {
+          return tappedL(labelOf(shutter))
+            ? A("DONE", { answer: "Photo taken 📸" })
+            : A("TAP", { target: labelOf(shutter) });
+        }
+        if (!openedL("Camera")) return A("OPEN_APP", { target: "Camera" });
+        return null;
+      }
+      const tm = lower.match(/(\d+)\s*(minutes?|mins?|seconds?|secs?|hours?|hrs?)\s+(?:timer|alarm)/) ||
+                 lower.match(/timer\s+(?:for\s+)?(\d+)\s*(minutes?|mins?|seconds?|secs?|hours?|hrs?)/);
+      if (tm) {
+        const amount = parseInt(tm[1], 10);
+        const unit = tm[2];
+        const totalSec = unit.startsWith("h") ? amount * 3600 : unit.startsWith("s") ? amount : amount * 60;
+        if (totalSec > 0) {
+          const pad2 = (n) => String(n).padStart(2, "0");
+          const h = Math.floor(totalSec / 3600), mm = Math.floor((totalSec % 3600) / 60), ss = totalSec % 60;
+          const formatted = h > 0 ? h + ":" + pad2(mm) + ":" + pad2(ss) : pad2(mm) + ":" + pad2(ss);
+          if (history.some((x) => x.action.kind === "TYPE" && x.action.text === formatted)) {
+            const start = findNode(snap, "Start");
+            if (!start) return null;
+            return tappedL(labelOf(start))
+              ? A("DONE", { answer: "Timer started ⏱" })
+              : A("TAP", { target: labelOf(start) });
+          }
+          const chip = snap.nodes.find((n) => {
+            const l = labelOf(n).toLowerCase();
+            return l === amount + " min" || l === amount + " minute" || l === amount + " minutes" || l === amount + ":00";
+          });
+          if (chip && !tappedL(labelOf(chip))) return A("TAP", { target: labelOf(chip) });
+          const tab = findNode(snap, "Timer");
+          if (tab && !tappedL(labelOf(tab))) return A("TAP", { target: labelOf(tab) });
+          if (snap.nodes.some((n) => n.editable)) return A("TYPE", { text: formatted });
+          if (!openedL("Clock")) return A("OPEN_APP", { target: "Clock" });
+          return null;
+        }
+      }
+      if ((lower.includes("flashlight") || lower.includes("torch")) &&
+          (lower.includes("turn on") || lower.includes("switch on") || lower.includes("toggle") || lower.includes("open"))) {
+        const tile = findNode(snap, "Flashlight") || findNode(snap, "Torch");
+        if (tile) {
+          return tappedL(labelOf(tile))
+            ? A("DONE", { answer: "Flashlight toggled 🔦" })
+            : A("TAP", { target: labelOf(tile) });
+        }
+        return A("EXPAND_QUICK_SETTINGS");
+      }
+    }
+
     if (/^(turn on|turn off|toggle)\s+/i.test(g)) {
       const t = cleanTarget(g.replace(/^(turn on|turn off|toggle)\s+/i, "").toLowerCase());
       const hit = findNode(snap, t);
@@ -265,6 +328,7 @@
       case "open_app": case "open": case "launch": return A("OPEN_APP", { target: str("app") || str("target") || str("text") });
       case "scroll": return A("SCROLL", { direction: str("direction") || "down" });
       case "swipe": return A("SWIPE", { direction: str("direction") || "down" });
+      case "expand_quick_settings": case "quick_settings": case "open_quick_settings": return A("EXPAND_QUICK_SETTINGS");
       case "back": return A("BACK");
       case "home": return A("HOME");
       case "wait": { const ms = Math.min(5000, Math.max(100, num("ms"))) || 800; return A("WAIT", { ms }); }
@@ -288,6 +352,7 @@
       case "OPEN_APP": return 'open app "' + a.target + '"';
       case "SCROLL": return "scroll " + a.direction;
       case "SWIPE": return "swipe " + a.direction;
+      case "EXPAND_QUICK_SETTINGS": return "open quick settings";
       case "BACK": return "back";
       case "HOME": return "home";
       case "WAIT": return "wait " + a.ms + "ms";

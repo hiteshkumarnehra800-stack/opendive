@@ -39,8 +39,11 @@ data class ScreenSnapshot(
     val windowTitle: String = "",
     val screenWidth: Int = 1080,
     val screenHeight: Int = 1920,
-    val nodes: List<UiNode> = emptyList()
+    val nodes: List<UiNode> = emptyList(),
+    /** Optional Base64 JPEG screenshot (vision models only; empty = text-only). */
+    val imageBase64: String = ""
 ) {
+    val hasImage: Boolean get() = imageBase64.isNotBlank()
     /** Signature used for no-progress / loop detection. */
     fun signature(): String {
         val labels = nodes.map { it.label() }.filter { it.isNotEmpty() }.take(25)
@@ -114,6 +117,7 @@ data class ScreenSnapshot(
             sb.append(" @(").append(n.x).append(',').append(n.y).append(")\n")
         }
         if (nodes.size > maxNodes) sb.append("... ").append(nodes.size - maxNodes).append(" more nodes\n")
+        if (hasImage) sb.append("[a screenshot of this screen is attached]\n")
         return sb.toString()
     }
 }

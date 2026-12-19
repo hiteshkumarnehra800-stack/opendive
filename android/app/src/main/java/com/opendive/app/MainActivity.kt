@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private lateinit var modelInput: EditText
     private lateinit var keyInput: EditText
     private lateinit var useModelCheck: CheckBox
+    private lateinit var attachCheck: CheckBox
     private lateinit var logView: TextView
     private lateinit var statusView: TextView
     private lateinit var goButton: Button
@@ -93,6 +94,11 @@ class MainActivity : Activity() {
             isChecked = settings.useModel
         }
         root.addView(useModelCheck)
+        attachCheck = CheckBox(this).apply {
+            text = "Attach screenshot for vision models (Arena vision / qwen2.5vl only — leave OFF for text-only models)"
+            isChecked = settings.attachScreenshot
+        }
+        root.addView(attachCheck)
 
         root.addView(TextView(this).apply { text = "Presets:"; textSize = 13f })
         for (p in Settings.PRESETS) {
@@ -188,6 +194,7 @@ class MainActivity : Activity() {
         settings.model = modelInput.text.toString().trim()
         settings.apiKey = keyInput.text.toString().trim()
         settings.useModel = useModelCheck.isChecked
+        settings.attachScreenshot = attachCheck.isChecked
     }
 
     private fun appendLog(line: String) {

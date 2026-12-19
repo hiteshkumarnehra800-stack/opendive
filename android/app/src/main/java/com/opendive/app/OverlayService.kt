@@ -9,6 +9,7 @@ import android.os.IBinder
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
@@ -24,6 +25,8 @@ class OverlayService : Service() {
     private var root: LinearLayout? = null
     private var statusText: TextView? = null
     private var params: WindowManager.LayoutParams? = null
+    private var cursorRoot: FrameLayout? = null
+    private var cursorDot: TextView? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -96,6 +99,41 @@ class OverlayService : Service() {
         }
         try { wm?.addView(root, params) } catch (e: Exception) { stopSelf(); return }
 
+        // Full-screen, touch-transparent layer for the pearl cursor that
+        // glides to each tap target before the tap lands (Skydive-style).
+        val dotSize = (26 * resources.displayMetrics.density).toInt()
+        cursorDot = TextView(this).apply {
+            text = "●"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(124, 92, 255))
+                setStroke((2 * resources.displayMetrics.density).toInt(), Color.WHITE)
+            }
+            layoutParams = FrameLayout.LayoutParams(dotSize, dotSize)
+        }
+        cursorRoot = FrameLayout(this).apply { addView(cursorDot) }
+        val cursorParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        try { wm?.addView(cursorRoot, cursorParams) } catch (e: Exception) { /* cursor is decorative */ }
+        AgentBus.cursorListener = { xPx, yPx ->
+            cursorDot?.post {
+                cursorDot?.animate()
+                    ?.translationX(xPx - dotSize / 2f)
+                    ?.translationY(yPx - dotSize / 2f)
+                    ?.setDuration(280)
+                    ?.start()
+            }
+        }
+
         // Drag the pearl around.
         val pearlRoot = root
         val pearlParams = params
@@ -120,7 +158,9 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         try { wm?.removeView(root) } catch (e: Exception) { /* already gone */ }
+        try { wm?.removeView(cursorRoot) } catch (e: Exception) { /* already gone */ }
         AgentBus.statusListener = null
+        AgentBus.cursorListener = null
         super.onDestroy()
     }
 

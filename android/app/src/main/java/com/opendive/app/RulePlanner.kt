@@ -102,6 +102,9 @@ object RulePlanner {
             return Action(Action.Kind.TAP, target = t) // executor re-finds / gestures
         }
 
+        // --- recipes: take a photo / set a timer / flashlight -------------
+        recipeAction(lower, snap, history)?.let { return it }
+
         // --- "turn on Wi-Fi", "toggle bluetooth" heuristics ---------------
         if (lower.startsWith("turn on ") || lower.startsWith("turn off ") || lower.startsWith("toggle ")) {
             val t = cleanTarget(
@@ -140,6 +143,100 @@ object RulePlanner {
             if (ans.isNotBlank()) return Action(Action.Kind.DONE, answer = ans)
         }
         return null
+    }
+
+    /**
+     * Multi-step recipes for common tasks, driven by what is on screen
+     * plus what already happened: e.g. "set a timer for 5 minutes" walks
+     * Clock → Timer tab → duration → Start with zero model calls.
+     */
+    private fun recipeAction(lower: String, snap: ScreenSnapshot, history: List<Step>): Action? {
+        fun tapped(label: String) = history.any {
+            it.action.kind == Action.Kind.TAP && it.action.target.equals(label, true)
+        }
+        fun opened(app: String) = history.any {
+            it.action.kind == Action.Kind.OPEN_APP && it.action.target.equals(app, true)
+        }
+
+        // 📸 take a photo / selfie: open Camera, then tap the shutter.
+        if ((lower.contains("photo") || lower.contains("selfie") || lower.contains("picture")) &&
+            (lower.contains("take") || lower.contains("snap") || lower.contains("selfie"))
+        ) {
+            // Strong match only: a loose word match would tap e.g. the
+            // "Photos" app on the home screen instead of the shutter.
+            val shutter = listOf("Take photo", "Shutter", "Capture").firstNotNullOfOrNull { cand ->
+                val c = cand.lowercase()
+                snap.nodes.firstOrNull { n ->
+                    val l = n.label().lowercase(); val d = n.desc.lowercase()
+                    l == c || l.contains(c) || d == c || d.contains(c)
+                }
+            }
+            if (shutter != null) {
+                return if (tapped(shutter.label()))
+                    Action(Action.Kind.DONE, answer = "Photo taken 📸")
+                else Action(Action.Kind.TAP, target = shutter.label())
+            }
+            if (!opened("Camera")) return Action(Action.Kind.OPEN_APP, target = "Camera")
+            return null
+        }
+
+        // ⏱ "set a timer for 5 minutes" / "10 minute timer"
+        val timerMatch =
+            Regex("(\\d+)\\s*(minutes?|mins?|seconds?|secs?|hours?|hrs?)\\s+(?:timer|alarm)").find(lower)
+                ?: Regex("timer\\s+(?:for\\s+)?(\\d+)\\s*(minutes?|mins?|seconds?|secs?|hours?|hrs?)").find(lower)
+        if (timerMatch != null) {
+            val amount = timerMatch.groupValues[1].toIntOrNull() ?: 0
+            val unit = timerMatch.groupValues[2]
+            val totalSec = when {
+                unit.startsWith("h") -> amount * 3600
+                unit.startsWith("s") -> amount
+                else -> amount * 60
+            }
+            if (totalSec > 0) {
+                val formatted = formatDuration(totalSec)
+                if (history.any { it.action.kind == Action.Kind.TYPE && it.action.text == formatted }) {
+                    val start = snap.find("Start") ?: return null
+                    return if (tapped(start.label()))
+                        Action(Action.Kind.DONE, answer = "Timer started ⏱")
+                    else Action(Action.Kind.TAP, target = start.label())
+                }
+                val chip = snap.nodes.firstOrNull { n ->
+                    val l = n.label().lowercase()
+                    l == "$amount min" || l == "$amount minute" || l == "$amount minutes" || l == "$amount:00"
+                }
+                if (chip != null && !tapped(chip.label()))
+                    return Action(Action.Kind.TAP, target = chip.label())
+                val timerTab = snap.find("Timer")
+                if (timerTab != null && !tapped(timerTab.label()))
+                    return Action(Action.Kind.TAP, target = timerTab.label())
+                if (snap.editableNodes().isNotEmpty())
+                    return Action(Action.Kind.TYPE, text = formatted)
+                if (!opened("Clock")) return Action(Action.Kind.OPEN_APP, target = "Clock")
+                return null
+            }
+        }
+
+        // 🔦 flashlight/torch: open Quick Settings, tap the tile.
+        if ((lower.contains("flashlight") || lower.contains("torch")) &&
+            (lower.contains("turn on") || lower.contains("switch on") || lower.contains("toggle") || lower.contains("open"))
+        ) {
+            val tile = snap.find("Flashlight") ?: snap.find("Torch")
+            if (tile != null) {
+                return if (tapped(tile.label()))
+                    Action(Action.Kind.DONE, answer = "Flashlight toggled 🔦")
+                else Action(Action.Kind.TAP, target = tile.label())
+            }
+            return Action(Action.Kind.EXPAND_QUICK_SETTINGS)
+        }
+        return null
+    }
+
+    private fun formatDuration(totalSec: Int): String {
+        fun pad2(n: Int) = n.toString().padStart(2, '0')
+        val h = totalSec / 3600
+        val m = (totalSec % 3600) / 60
+        val s = totalSec % 60
+        return if (h > 0) "$h:${pad2(m)}:${pad2(s)}" else "${pad2(m)}:${pad2(s)}"
     }
 
     private fun cleanTarget(s: String): String =
