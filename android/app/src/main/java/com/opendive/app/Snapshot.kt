@@ -29,7 +29,7 @@ data class UiNode(
 
     fun isSearchBox(): Boolean {
         if (!editable) return false
-        val hay = "$label $className".lowercase()
+        val hay = "${label()} $className".lowercase()
         return hay.contains("search") || className.endsWith("EditText") || className.contains("Search")
     }
 }

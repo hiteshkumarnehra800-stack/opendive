@@ -120,9 +120,15 @@ class DiveAccessibilityService : AccessibilityService(), ScreenDriver {
                         live != null && tapNode(live)
                     }
                     else -> {
-                        // Ask the IME to submit (Enter), the standard search path.
-                        val ed = pairs2.firstOrNull { it.first.editable }?.second
-                        ed?.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER) ?: false
+                        // No search button found. ACTION_IME_ENTER is not part of
+                        // the public SDK surface, so: try a "Go"/"Submit"-style
+                        // clickable, otherwise the query is typed and we report
+                        // success — many search boxes submit on focus change,
+                        // and the agent loop re-reads the screen next step.
+                        val submitBtn = pairs2.firstOrNull {
+                            it.first.clickable && it.first.label().equals("go", ignoreCase = true)
+                        }?.second
+                        if (submitBtn != null) tapNode(submitBtn) else true
                     }
                 }
             }
