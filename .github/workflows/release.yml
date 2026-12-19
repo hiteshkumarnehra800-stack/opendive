@@ -1,0 +1,74 @@
+name: Release OpenDive APK
+
+# Push a version tag (v0.1.0, v0.2.0, ...) to build a signed-debug APK
+# and publish it as a GitHub Release asset anyone can download/install.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install SDK packages
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$PATH"
+          SDKMGR="$(command -v sdkmanager || find "$SDK" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -z "$SDKMGR" ]; then
+            mkdir -p "$RUNNER_TEMP/sdk/cmdline-tools"
+            curl -sL -o /tmp/cmdtools.zip "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+            unzip -q /tmp/cmdtools.zip -d "$RUNNER_TEMP/sdk/cmdline-tools"
+            mv "$RUNNER_TEMP/sdk/cmdline-tools/cmdline-tools" "$RUNNER_TEMP/sdk/cmdline-tools/latest"
+            SDK="$RUNNER_TEMP/sdk"
+            echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+            SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          yes | "$SDKMGR" --sdk_root="$SDK" --licenses >/dev/null || true
+          "$SDKMGR" --sdk_root="$SDK" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Generate wrapper
+        working-directory: android
+        run: gradle wrapper --gradle-version 8.7 --distribution-type bin
+
+      - name: Unit tests
+        working-directory: android
+        run: ./gradlew testDebugUnitTest
+
+      - name: Assemble APK
+        working-directory: android
+        run: ./gradlew assembleDebug
+
+      - name: Name the APK for the release
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk "opendive-${GITHUB_REF_NAME}.apk"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: OpenDive ${{ github.ref_name }}
+          body: |
+            **OpenDive ${{ github.ref_name }}** — free, open-source Skydive-style phone agent for Android (MIT).
+
+            Download `opendive-${{ github.ref_name }}.apk`, install it on your phone (allow installs from this source), then in the app: Setup 1 → enable Accessibility, Setup 2 → allow the overlay pearl, type or speak a goal and tap **Go**.
+
+            Works fully offline with the built-in rule engine. Optional models: Arena.ai API (`https://api.arena.ai/v1`, model `arena-auto` — see docs/ARENA_API.md), Ollama, or llama.cpp (see docs/MODELS.md).
+
+            This APK is signed with the debug key for easy sideloading; build your own release signing key for distribution (android/app/build.gradle.kts).
+          files: opendive-${{ github.ref_name }}.apk
