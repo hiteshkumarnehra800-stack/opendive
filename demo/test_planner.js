@@ -87,6 +87,60 @@ check("question answered, not tapped, on weak word match", () => {
   assert.strictEqual(a.kind, "DONE");
   assert.ok(a.answer.includes("₹300"));
 });
+check("recipe: take a selfie opens Camera first", () => {
+  const a = P.ruleDecide("take a selfie", clock, []);
+  assert.strictEqual(a.kind, "OPEN_APP"); assert.strictEqual(a.target, "Camera");
+});
+check("recipe: selfie on home screen must not tap the Photos app", () => {
+  const home = { packageName: "com.android.launcher", screenWidth: 1080, screenHeight: 1920, nodes: [
+    { text: "Photos", desc: "Photos app", x: 880, y: 420, w: 240, h: 240, clickable: true },
+    { text: "Clock", desc: "Clock app", x: 200, y: 420, w: 240, h: 240, clickable: true },
+  ]};
+  const a = P.ruleDecide("take a selfie", home, []);
+  assert.strictEqual(a.kind, "OPEN_APP"); assert.strictEqual(a.target, "Camera");
+});
+check("recipe: selfie taps shutter on camera screen, then done", () => {
+  const cam = { packageName: "com.android.camera", screenWidth: 1080, screenHeight: 1920, nodes: [
+    { text: "Take photo", desc: "Shutter", x: 540, y: 1400, w: 300, h: 110, clickable: true },
+  ]};
+  const a = P.ruleDecide("take a selfie", cam, [{ action: { kind: "OPEN_APP", target: "Camera" } }]);
+  assert.strictEqual(a.kind, "TAP"); assert.strictEqual(a.target, "Take photo");
+  const b = P.ruleDecide("take a selfie", cam, [
+    { action: { kind: "OPEN_APP", target: "Camera" } },
+    { action: { kind: "TAP", target: "Take photo" } },
+  ]);
+  assert.strictEqual(b.kind, "DONE");
+});
+check("recipe: timer stages open clock -> tab -> type -> start", () => {
+  const home = { packageName: "com.android.launcher", screenWidth: 1080, screenHeight: 1920, nodes: [{ text: "Home", x: 1, y: 1 }] };
+  const a = P.ruleDecide("set a timer for 5 minutes", home, []);
+  assert.strictEqual(a.kind, "OPEN_APP"); assert.strictEqual(a.target, "Clock");
+  const b = P.ruleDecide("set a timer for 5 minutes", clock, [{ action: { kind: "OPEN_APP", target: "Clock" } }]);
+  assert.strictEqual(b.kind, "TAP"); assert.strictEqual(b.target, "Timer");
+  const timerScr = { packageName: "com.android.deskclock", screenWidth: 1080, screenHeight: 1920, nodes: [
+    { text: "Timer", x: 430, y: 430, w: 220, h: 90, clickable: true },
+    { text: "Duration", className: "android.widget.EditText", editable: true, x: 540, y: 700, w: 500, h: 100 },
+    { text: "Start", x: 540, y: 1150, w: 300, h: 110, clickable: true },
+  ]};
+  const hist = [
+    { action: { kind: "OPEN_APP", target: "Clock" } },
+    { action: { kind: "TAP", target: "Timer" } },
+  ];
+  const c = P.ruleDecide("set a timer for 5 minutes", timerScr, hist);
+  assert.strictEqual(c.kind, "TYPE"); assert.strictEqual(c.text, "05:00");
+  const d = P.ruleDecide("set a timer for 5 minutes", timerScr, hist.concat([{ action: { kind: "TYPE", text: "05:00" } }]));
+  assert.strictEqual(d.kind, "TAP"); assert.strictEqual(d.target, "Start");
+});
+check("recipe: flashlight expands quick settings then taps tile", () => {
+  const a = P.ruleDecide("turn on the flashlight", clock, []);
+  assert.strictEqual(a.kind, "EXPAND_QUICK_SETTINGS");
+  const qs = { packageName: "com.android.systemui", screenWidth: 1080, screenHeight: 1920, nodes: [
+    { text: "Flashlight", x: 300, y: 500, w: 300, h: 120, clickable: true },
+  ]};
+  const b = P.ruleDecide("turn on the flashlight", qs, [{ action: { kind: "EXPAND_QUICK_SETTINGS" } }]);
+  assert.strictEqual(b.kind, "TAP"); assert.strictEqual(b.target, "Flashlight");
+  assert.strictEqual(P.parseAction('{"action":"expand_quick_settings"}').kind, "EXPAND_QUICK_SETTINGS");
+});
 check("prompt text has coords and tap flags", () => {
   const t = P.promptText(clock);
   assert.ok(t.includes("@(540,400)")); assert.ok(t.includes("tap"));

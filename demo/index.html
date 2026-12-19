@@ -153,7 +153,7 @@ const SCREENS = {
   ]},
   clockTimer: { pkg: "com.android.deskclock", title: "Timer", nodes: () => [
     N({ text: "Timer", x: 150, y: 170, w: 220, h: 60 }),
-    N({ text: "00:05:00", x: 540, y: 700, w: 640, h: 140 }),
+    N({ text: "00:05", desc: "Duration", className: "android.widget.EditText", editable: true, x: 540, y: 700, w: 640, h: 140 }),
     N({ text: "5 min", x: 320, y: 980, w: 220, h: 90, clickable: true, goto: "clockTimer" }),
     N({ text: "Start", x: 540, y: 1150, w: 300, h: 110, clickable: true, goto: "clockRunning" }),
     N({ text: "Cancel", x: 540, y: 1350, w: 300, h: 110, clickable: true, goto: "clock" }),
@@ -203,6 +203,13 @@ const SCREENS = {
     N({ text: "Wi-Fi", x: 160, y: 150, w: 240, h: 60 }),
     N({ text: "Connected to HomeNet", x: 500, y: 400, w: 800, h: 90 }),
     N({ text: "Wi-Fi on", x: 300, y: 600, w: 400, h: 100, clickable: true }),
+  ]},
+  quicksettings: { pkg: "com.android.systemui", title: "Quick settings", nodes: () => [
+    N({ text: "Quick settings", x: 320, y: 150, w: 440, h: 60 }),
+    N({ text: "Wi-Fi", x: 260, y: 420, w: 360, h: 130, clickable: true }),
+    N({ text: "Flashlight", x: 740, y: 420, w: 360, h: 130, clickable: true }),
+    N({ text: "Bluetooth", x: 260, y: 650, w: 360, h: 130, clickable: true }),
+    N({ text: "Airplane mode", x: 740, y: 650, w: 360, h: 130, clickable: true }),
   ]},
   camera: { pkg: "com.android.camera", title: "Camera", nodes: () => [
     N({ text: "Camera", x: 180, y: 150, w: 280, h: 60 }),
@@ -282,6 +289,11 @@ const driver = {
       const def = SCREENS[this.current];
       if (def.extra && !this.revealedExtra) { this.revealedExtra = true; render(); log("Scrolled — more items revealed", "dim"); }
       else log("Scrolled " + action.direction, "dim");
+      return true;
+    }
+    if (action.kind === "EXPAND_QUICK_SETTINGS") {
+      await movePearl(540, 60, false);
+      this.goto("quicksettings");
       return true;
     }
     if (action.kind === "BACK") {
@@ -462,6 +474,9 @@ const EXAMPLES = [
   { label: "open Settings · turn on Wi-Fi", goal: "turn on Wi-Fi", screen: "settings" },
   { label: "open Camera and tap Take photo", goal: "open Camera and tap Take photo", screen: "home" },
   { label: "tap Pay now (safety demo)", goal: "tap Pay now", screen: "foodDetail" },
+  { label: "take a selfie 📸 (recipe)", goal: "take a selfie", screen: "home" },
+  { label: "set a timer for 5 minutes ⏱ (recipe)", goal: "set a timer for 5 minutes", screen: "home" },
+  { label: "turn on the flashlight 🔦 (recipe)", goal: "turn on the flashlight", screen: "home" },
 ];
 EXAMPLES.forEach((ex) => {
   const b = document.createElement("button");

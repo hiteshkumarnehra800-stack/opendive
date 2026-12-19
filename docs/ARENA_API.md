@@ -66,6 +66,10 @@ OpenDive shows the provider's own `error.code` + `error.message` (plus Arena's `
 
 Rules-only mode is unaffected by any of this: untick **Use model planner** and everyday commands keep working offline.
 
+### Vision models (screenshots)
+
+Tick **“Attach screenshot for vision models”** in the app and pick a vision-capable model (from **Find models**, or a local `qwen2.5vl:*` via Ollama). OpenDive then attaches a downscaled JPEG of the current screen (`image_url` data URI, OpenAI vision format) alongside the text snapshot — useful for screens with few accessibility labels (games, photo apps, custom canvases). Leave the toggle **off** for text-only models: they may reject image parts. Screenshots are captured on-device via the Accessibility API (Android 11+) and sent only to your configured API endpoint.
+
 ## 5. Alternative: keep the key on your PC (`server/` proxy)
 
 If you'd rather not put the key on the phone, run the included proxy with the key in its environment and point the phone at the proxy **without** a key:

@@ -7,9 +7,17 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
+import android.util.Base64
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -89,7 +97,58 @@ class DiveAccessibilityService : AccessibilityService(), ScreenDriver {
         return snap to pairs
     }
 
-    override fun snapshot(): ScreenSnapshot = collectLive().first
+    override fun snapshot(): ScreenSnapshot {
+        val snap = collectLive().first
+        if (!Settings(this).attachScreenshot) return snap
+        val jpeg = captureScreenshotJpegBase64() ?: return snap
+        return snap.copy(imageBase64 = jpeg)
+    }
+
+    /**
+     * Best-effort screenshot (Android 11+) downscaled to 720px wide JPEG
+     * Base64 for vision-capable models. Returns null on any failure —
+     * the text tree snapshot still drives the agent without it.
+     */
+    private fun captureScreenshotJpegBase64(): String? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        val latch = CountDownLatch(1)
+        val ref = AtomicReference<String?>()
+        try {
+            val executor = if (Build.VERSION.SDK_INT >= 28) mainExecutor
+                           else Executors.newSingleThreadExecutor()
+            takeScreenshot(android.view.Display.DEFAULT_DISPLAY, executor,
+                object : AccessibilityService.ScreenshotResultCallback {
+                    override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                        try {
+                            val buffer = result.hardwareBuffer
+                            val bmp = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
+                            buffer.close()
+                            if (bmp != null) {
+                                val scaled = if (bmp.width > 720)
+                                    Bitmap.createScaledBitmap(bmp, 720,
+                                        (bmp.height * 720 / bmp.width).coerceAtLeast(1), true)
+                                else bmp
+                                val out = ByteArrayOutputStream()
+                                if (scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)) {
+                                    ref.set(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+                                }
+                                if (scaled !== bmp) scaled.recycle()
+                                bmp.recycle()
+                            }
+                        } catch (e: Exception) { /* fall through: text-only snapshot */ }
+                        latch.countDown()
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        latch.countDown()
+                    }
+                })
+        } catch (e: Exception) {
+            return null
+        }
+        latch.await(1500, TimeUnit.MILLISECONDS)
+        return ref.get()
+    }
 
     // --------------------------------------------------------------- actions
 
@@ -98,9 +157,17 @@ class DiveAccessibilityService : AccessibilityService(), ScreenDriver {
             val (snap, pairs) = collectLive()
             val wanted = snap.find(action.target) ?: return gestureTapAtNodeCenter(pairs, action.target)
             val live = pairs.firstOrNull { it.first == wanted }?.second ?: return false
-            tapNode(live) || gesture(liveCenter(live).first, liveCenter(live).second)
+            val (cx, cy) = liveCenter(live)
+            AgentBus.moveCursor(cx, cy) // pearl glides to the target first
+            Thread.sleep(180)
+            tapNode(live) || gesture(cx, cy)
         }
-        Action.Kind.TAP_XY -> gesture(action.x, action.y)
+        Action.Kind.TAP_XY -> {
+            AgentBus.moveCursor(action.x, action.y)
+            Thread.sleep(180)
+            gesture(action.x, action.y)
+        }
+        Action.Kind.EXPAND_QUICK_SETTINGS -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
         Action.Kind.TYPE -> {
             val (_, pairs) = collectLive()
             typeInto(pairs, action.text, searchFirst = false)
@@ -191,6 +258,8 @@ class DiveAccessibilityService : AccessibilityService(), ScreenDriver {
     private fun gestureTapAtNodeCenter(pairs: List<Pair<UiNode, AccessibilityNodeInfo>>, target: String): Boolean {
         val hit = pairs.firstOrNull { it.first.label().contains(target, ignoreCase = true) } ?: return false
         val (x, y) = liveCenter(hit.second)
+        AgentBus.moveCursor(x, y)
+        Thread.sleep(180)
         return gesture(x, y)
     }
 

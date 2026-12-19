@@ -20,7 +20,7 @@ data class Action(
 ) {
     enum class Kind {
         TAP, TAP_XY, TYPE, TYPE_AND_SEARCH, OPEN_APP,
-        SCROLL, SWIPE, BACK, HOME, WAIT, DONE, STOP, NONE
+        SCROLL, SWIPE, BACK, HOME, WAIT, EXPAND_QUICK_SETTINGS, DONE, STOP, NONE
     }
 
     fun describe(): String = when (kind) {
@@ -34,6 +34,7 @@ data class Action(
         Kind.BACK -> "back"
         Kind.HOME -> "home"
         Kind.WAIT -> "wait ${ms}ms"
+        Kind.EXPAND_QUICK_SETTINGS -> "open quick settings"
         Kind.DONE -> "done: $answer"
         Kind.STOP -> "stop: $reason"
         Kind.NONE -> "nothing"
@@ -171,6 +172,7 @@ object ActionParser {
             "back" -> Action(Action.Kind.BACK)
             "home" -> Action(Action.Kind.HOME)
             "wait" -> Action(Action.Kind.WAIT, ms = num("ms").toLong().coerceIn(100, 5000).let { if (it == 0L) 800 else it })
+            "expand_quick_settings", "quick_settings", "open_quick_settings" -> Action(Action.Kind.EXPAND_QUICK_SETTINGS)
             "done", "answer", "finish" -> Action(Action.Kind.DONE, answer = str("answer").ifBlank { str("text").ifBlank { str("target") } })
             "stop", "give_up", "cannot" -> Action(Action.Kind.STOP, reason = str("reason").ifBlank { str("answer").ifBlank { "model stopped" } })
             else -> null

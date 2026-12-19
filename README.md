@@ -17,6 +17,12 @@ OpenDive is the free, open-source, phone-first version:
 - **Private by design** — the agent reads the accessibility tree (labels + coordinates), not screenshots shipped to a server. Nothing leaves your devices unless you point it at a cloud endpoint yourself.
 - **Safe** — it refuses to tap payment controls (`Pay`, `Buy now`, `Subscribe`, `Transfer`…), caps steps, detects stuck loops, and the red pearl stop always wins.
 
+### What's new in v0.2
+
+- **👀 Vision eyes** — optionally attach a downscaled JPEG screenshot to model requests (Accessibility `takeScreenshot`, Android 11+) for vision-capable models: an Arena vision model or local `qwen2.5vl`. Toggle: *Attach screenshot for vision models*.
+- **✨ Pearl cursor** — the floating pearl now glides to each tap target before the tap lands, Skydive-style, so you can see what it's about to press.
+- **🧪 Task recipes (no model needed)** — *“take a selfie”* (open Camera → shutter), *“set a timer for 5 minutes”* (Clock → Timer → duration → Start), *“turn on the flashlight”* (Quick Settings tile), on top of the generic open/tap/search/type rules.
+
 ## Try it right now (web simulator)
 
 The repo includes a runnable simulator of the phone + agent (same planner logic as the app):

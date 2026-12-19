@@ -3,6 +3,10 @@ package com.opendive.app
 /** Minimal chat-completion client. Implementations: HTTP (real), fakes in tests. */
 interface ChatClient {
     fun complete(system: String, user: String): String?
+
+    /** Vision variant: also send a Base64 JPEG of the current screen. */
+    fun completeWithImage(system: String, user: String, imageBase64Jpeg: String): String? =
+        complete(system, user)
 }
 
 /**
@@ -34,7 +38,8 @@ class ModelPlanner(
             append("CURRENT SCREEN:\n").append(snap.toPromptText())
             append("\nReply with ONE JSON action object only.")
         }
-        val raw = client.complete(SYSTEM_PROMPT, user) ?: run {
+        val raw = (if (snap.hasImage) client.completeWithImage(SYSTEM_PROMPT, user, snap.imageBase64)
+                   else client.complete(SYSTEM_PROMPT, user)) ?: run {
             val detail = (client as? HttpChatClient)?.lastError
             log("model: no response" + (detail?.let { " — $it" } ?: " (is the API running at the configured URL?)"))
             return null
@@ -55,7 +60,7 @@ class ModelPlanner(
             "{\"action\":\"type_and_search\",\"text\":\"<query to type in a search box and submit>\"}\n" +
             "{\"action\":\"open_app\",\"app\":\"<app name>\"}\n" +
             "{\"action\":\"scroll\",\"direction\":\"up\"|\"down\"}\n" +
-            "{\"action\":\"back\"}\n{\"action\":\"home\"}\n" +
+            "{\"action\":\"back\"}\n{\"action\":\"home\"}\n{\"action\":\"expand_quick_settings\"}\n" +
             "{\"action\":\"done\",\"answer\":\"<short answer for the user>\"}\n" +
             "{\"action\":\"stop\",\"reason\":\"<why you cannot continue>\"}\n" +
             "Rules: prefer tap with a label copied exactly from the screen. " +

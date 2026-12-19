@@ -34,7 +34,12 @@ class HttpChatClient(
     var lastError: String? = null
         private set
 
-    override fun complete(system: String, user: String): String? {
+    override fun complete(system: String, user: String): String? = requestChat(system, user, null)
+
+    override fun completeWithImage(system: String, user: String, imageBase64Jpeg: String): String? =
+        requestChat(system, user, imageBase64Jpeg)
+
+    private fun requestChat(system: String, user: String, imageBase64: String?): String? {
         lastError = null
         return try {
             val url = URL(normalize(baseUrl) + "/chat/completions")
@@ -46,13 +51,19 @@ class HttpChatClient(
                 setRequestProperty("Content-Type", "application/json")
                 if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer $apiKey")
             }
+            // Vision payload (OpenAI format): text + image_url parts.
+            val userContent: Any = if (imageBase64.isNullOrBlank()) user else JSONArray()
+                .put(JSONObject().put("type", "text").put("text", user))
+                .put(JSONObject().put("type", "image_url")
+                    .put("image_url", JSONObject()
+                        .put("url", "data:image/jpeg;base64,$imageBase64")))
             val body = JSONObject()
                 .put("model", model)
                 .put("temperature", 0)
                 .put("max_tokens", 220)
                 .put("messages", JSONArray()
                     .put(JSONObject().put("role", "system").put("content", system))
-                    .put(JSONObject().put("role", "user").put("content", user)))
+                    .put(JSONObject().put("role", "user").put("content", userContent)))
             OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
 
             val code = conn.responseCode
