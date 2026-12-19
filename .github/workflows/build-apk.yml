@@ -1,0 +1,125 @@
+name: Build OpenDive APK
+
+# Free GitHub Actions build: produces a downloadable debug APK on every
+# push / PR touching the Android app. No secrets, no paid services.
+
+on:
+  push:
+    paths:
+      - "android/**"
+      - ".github/workflows/build-apk.yml"
+  pull_request:
+    paths:
+      - "android/**"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # GitHub's ubuntu runners ship the Android SDK preinstalled, but
+      # sdkmanager is not always on PATH — locate it, or download the
+      # command-line tools directly as a fallback.
+      - name: Install SDK packages
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "SDK=$SDK"
+          ls "$SDK" || true
+          export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$PATH"
+          SDKMGR="$(command -v sdkmanager || find "$SDK" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -z "$SDKMGR" ]; then
+            echo "sdkmanager not found under $SDK — downloading command-line tools"
+            mkdir -p "$RUNNER_TEMP/sdk/cmdline-tools"
+            curl -sL -o /tmp/cmdtools.zip "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+            unzip -q /tmp/cmdtools.zip -d "$RUNNER_TEMP/sdk/cmdline-tools"
+            mv "$RUNNER_TEMP/sdk/cmdline-tools/cmdline-tools" "$RUNNER_TEMP/sdk/cmdline-tools/latest"
+            SDK="$RUNNER_TEMP/sdk"
+            echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+            SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "sdkmanager=$SDKMGR"
+          yes | "$SDKMGR" --sdk_root="$SDK" --licenses >/dev/null || true
+          "$SDKMGR" --sdk_root="$SDK" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Generate wrapper
+        working-directory: android
+        run: gradle wrapper --gradle-version 8.7 --distribution-type bin
+
+      - name: Unit tests
+        working-directory: android
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-test.log"
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-failure-diagnostics
+          path: |
+            ${{ runner.temp }}/gradle-test.log
+            android/app/build/reports/tests/
+            android/app/build/test-results/
+          if-no-files-found: ignore
+
+      # Post the salient error lines to a GitHub issue — readable via the
+      # API even where raw Actions logs/artifacts are unreachable.
+      - name: Post failure diagnostics to an issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, urllib.request
+          log = pathlib.Path(os.environ["RUNNER_TEMP"]) / "gradle-test.log"
+          lines = log.read_text(errors="replace").splitlines() if log.exists() else ["(no gradle log captured)"]
+          keys = ("e: ", "error:", "FAILED", "What went wrong", "Execution failed", "AssertionError", "expected:", "but was:")
+          picked = []
+          for i, ln in enumerate(lines):
+              if any(k in ln for k in keys):
+                  picked.extend(lines[i:i+3])
+          picked.extend(lines[-40:])
+          seen, out = set(), []
+          for ln in picked:
+              if ln not in seen:
+                  seen.add(ln); out.append(ln)
+          body = "```\n" + "\n".join(out)[-14000:] + "\n```"
+          payload = json.dumps({
+              "title": "CI failure diagnostics run " + os.environ.get("GITHUB_RUN_ID", "?"),
+              "body": body,
+          }).encode()
+          req = urllib.request.Request(
+              "https://api.github.com/repos/" + os.environ["GITHUB_REPOSITORY"] + "/issues",
+              data=payload, method="POST",
+              headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                       "Accept": "application/vnd.github+json",
+                       "Content-Type": "application/json"})
+          print("issue create status:", urllib.request.urlopen(req).status)
+          PY
+
+      - name: Assemble debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: opendive-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

@@ -1,0 +1,23 @@
+# Android / Gradle
+.gradle/
+android/.gradle/
+android/app/build/
+android/build/
+local.properties
+*.iml
+.idea/
+captures/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Models — download separately, never commit weights
+*.gguf
+*.safetensors
+models/
+
+# OS
+.DS_Store
+Thumbs.db

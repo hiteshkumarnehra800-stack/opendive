@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenDive — free Skydive-style phone agent (simulator)</title>
+<style>
+  :root{ --violet:#7c5cff; --ink:#17142b; --card:#1e1a38; --line:#35305a; --txt:#eceaff; --dim:#a49fd0; }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#100e22;color:var(--txt)}
+  header{padding:20px 24px 4px}
+  h1{margin:0;font-size:24px} h1 span{color:var(--violet)}
+  .sub{color:var(--dim);max-width:900px;line-height:1.45}
+  main{display:flex;gap:24px;flex-wrap:wrap;padding:16px 24px 32px;align-items:flex-start}
+  .phone{width:320px;height:660px;background:#0b0a18;border:10px solid #2a2650;border-radius:38px;position:relative;overflow:hidden;flex:none;box-shadow:0 24px 60px rgba(0,0,0,.5)}
+  .notch{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:110px;height:22px;background:#2a2650;border-radius:12px;z-index:5}
+  .screen{position:absolute;inset:0;padding:44px 14px 14px}
+  .scr-title{font-size:19px;font-weight:700;margin:2px 4px 10px}
+  .node{position:absolute;transform:translate(-50%,-50%);text-align:center;font-size:14px;line-height:1.25}
+  .node.btn{background:var(--violet);color:#fff;border-radius:16px;padding:10px 14px;cursor:pointer;box-shadow:0 4px 14px rgba(124,92,255,.45);min-width:76px}
+  .node.txt{color:var(--txt);padding:6px 8px;max-width:88%}
+  .node.edit{background:#262152;border:1px solid var(--line);border-radius:14px;padding:12px;color:var(--dim);width:82%}
+  .node.app{cursor:pointer}
+  .node.app .ico{width:58px;height:58px;border-radius:16px;background:linear-gradient(145deg,#3a3480,#241f52);display:flex;align-items:center;justify-content:center;font-size:26px;margin:0 auto 4px;border:1px solid var(--line)}
+  .node.hit{outline:3px solid #ffd166;outline-offset:2px}
+  #pearl{position:absolute;width:26px;height:26px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#d9d2ff,#7c5cff 65%);transform:translate(-50%,-50%);transition:left .5s cubic-bezier(.3,1.4,.5,1),top .5s cubic-bezier(.3,1.4,.5,1);z-index:6;box-shadow:0 0 0 4px rgba(124,92,255,.25);pointer-events:none}
+  #pearl.pulse{animation:pulse .45s ease}
+  @keyframes pulse{0%{box-shadow:0 0 0 4px rgba(255,209,102,.9)}100%{box-shadow:0 0 0 22px rgba(255,209,102,0)}}
+  .statusbar{position:absolute;top:0;left:0;right:0;height:36px;display:flex;justify-content:space-between;align-items:center;padding:0 18px;font-size:12px;color:var(--dim);z-index:4}
+  .panel{flex:1;min-width:320px;max-width:640px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:16px}
+  label{font-size:13px;color:var(--dim);display:block;margin:10px 0 4px}
+  input[type=text],input[type=password],textarea{width:100%;background:#141126;border:1px solid var(--line);color:var(--txt);border-radius:10px;padding:10px 12px;font-size:15px}
+  textarea{resize:vertical}
+  button{background:var(--violet);color:#fff;border:0;border-radius:12px;padding:11px 18px;font-size:15px;cursor:pointer;font-weight:600}
+  button.secondary{background:#2c2757} button.danger{background:#e63946}
+  button:disabled{opacity:.45;cursor:default}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+  .chip{background:#262152;border:1px solid var(--line);border-radius:999px;padding:7px 13px;font-size:13px;cursor:pointer;color:var(--txt)}
+  .chip:hover{border-color:var(--violet)}
+  #log{background:#0d0b1e;border:1px solid var(--line);border-radius:12px;padding:12px;height:240px;overflow:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;line-height:1.5;white-space:pre-wrap}
+  #log .ok{color:#7be2a8} #log .err{color:#ff8f9d} #log .dim{color:var(--dim)}
+  details{margin-top:10px} summary{cursor:pointer;color:var(--dim);font-size:13px}
+  pre.dump{background:#0d0b1e;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:12px;overflow:auto;max-height:220px}
+  code{background:#262152;padding:2px 6px;border-radius:6px;font-size:13px}
+  .hint{font-size:13px;color:var(--dim);line-height:1.5}
+</style>
+</head>
+<body>
+<header>
+  <h1>Open<span>Dive</span> — a free Skydive-style phone agent</h1>
+  <p class="sub">Say or type a goal; OpenDive reads the screen's controls, taps/types for you, and stops on the red pearl.
+  Most commands are handled by a built-in <b>offline rule engine</b> (no model, no cost). Harder ones go to a
+  <b>small open-source model</b> you run yourself (Ollama / llama.cpp / LM Studio) through any OpenAI-compatible API.
+  This page is a simulator: the same planner logic as the Android app drives a fake phone. The real app is in
+  <code>android/</code> in this repo; the API server is <code>server/</code>.</p>
+</header>
+
+<main>
+  <div>
+    <div class="phone" id="phone">
+      <div class="statusbar"><span id="clock">9:41</span><span>OpenDive simulator</span><span>▰▰▰▱</span></div>
+      <div class="notch"></div>
+      <div class="screen" id="screen"></div>
+      <div id="pearl" style="left:88%;top:8%"></div>
+    </div>
+    <p class="hint" style="width:320px">Fake phone for the web demo. In the Android app these are real screens read via Accessibility.</p>
+  </div>
+
+  <div class="panel">
+    <div class="card">
+      <label for="goal">Goal — type it, or 🎤 Speak (Chrome)</label>
+      <textarea id="goal" rows="2">open Clock and tap Timer</textarea>
+      <div class="row">
+        <button id="go">▶ Go</button>
+        <button id="stop" class="danger">■ Stop</button>
+        <button id="speak" class="secondary">🎤 Speak</button>
+        <button id="reset" class="secondary">Reset phone</button>
+      </div>
+      <div class="row" id="chips"></div>
+    </div>
+
+    <div class="card">
+      <label>Log</label>
+      <div id="log"></div>
+      <details>
+        <summary>What the model would see (screen snapshot sent to your API)</summary>
+        <pre class="dump" id="dump"></pre>
+      </details>
+    </div>
+
+    <div class="card">
+      <b>Your small model API (optional — rules work without it)</b>
+      <label>Base URL</label>
+      <input type="text" id="apiurl" value="http://127.0.0.1:11434/v1">
+      <label>Model</label>
+      <input type="text" id="apimodel" value="qwen2.5:3b" list="modellist" autocomplete="off">
+      <datalist id="modellist"></datalist>
+      <label>API key (only if your server needs one)</label>
+      <input type="password" id="apikey" placeholder="(usually empty for local models)">
+      <label><input type="checkbox" id="usemodel" checked> Use model planner when rules don't know</label>
+      <div class="row">
+        <button id="testapi" class="secondary">Test API connection</button>
+        <button id="findmodels" class="secondary">Find models</button>
+        <button id="arenaPreset" class="secondary">Use Arena.ai preset</button>
+      </div>
+      <p class="hint">Local examples: Ollama <code>http://YOUR-PC-IP:11434/v1</code> · llama.cpp <code>:8080/v1</code> ·
+      LM Studio <code>:1234/v1</code> · OpenDive server <code>:8765/v1</code>. From this hosted page, browsers block
+      plain-http LAN calls in many setups — it works fine from the Android app and when served locally. See
+      <code>docs/MODELS.md</code>.</p>
+      <p class="hint" id="apitest"></p>
+    </div>
+  </div>
+</main>
+
+<script src="planner.js"></script>
+<script>
+"use strict";
+const P = window.Planner;
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ------------------------------------------------------------------ */
+/* Fake phone: screens of nodes in 1080x1920 space (same shape as the */
+/* Android accessibility snapshot). `goto` = tap navigates there.     */
+/* ------------------------------------------------------------------ */
+const N = (o) => Object.assign({ text: "", desc: "", className: "", x: 540, y: 960, w: 200, h: 90, clickable: false, editable: false, scrollable: false, enabled: true, focused: false }, o);
+const APPS = [
+  { name: "Clock", ico: "🕐", goto: "clock" },
+  { name: "Food", ico: "🍜", goto: "food" },
+  { name: "Photos", ico: "🌄", goto: "photos" },
+  { name: "Settings", ico: "⚙️", goto: "settings" },
+  { name: "Camera", ico: "📷", goto: "camera" },
+  { name: "Messages", ico: "💬", goto: "messages" },
+];
+function homeNodes() {
+  const nodes = [N({ text: "Home", x: 140, y: 150, w: 300, h: 60 })];
+  APPS.forEach((a, i) => {
+    const col = i % 3, row = Math.floor(i / 3);
+    nodes.push(N({ text: a.name, desc: a.name + " app", x: 200 + col * 340, y: 420 + row * 340, w: 240, h: 240, clickable: true, goto: a.goto }));
+  });
+  return nodes;
+}
+const SCREENS = {
+  home: { pkg: "com.android.launcher", title: "Home", nodes: homeNodes },
+  clock: { pkg: "com.android.deskclock", title: "Clock", nodes: () => [
+    N({ text: "Clock", x: 150, y: 170, w: 260, h: 60 }),
+    N({ text: "Alarm", x: 160, y: 430, w: 220, h: 90, clickable: true, goto: "clock" }),
+    N({ text: "Timer", x: 430, y: 430, w: 220, h: 90, clickable: true, goto: "clockTimer" }),
+    N({ text: "Stopwatch", x: 720, y: 430, w: 220, h: 90, clickable: true, goto: "clock" }),
+    N({ text: "World Clock", x: 300, y: 650, w: 260, h: 90, clickable: true, goto: "clock" }),
+    N({ text: "7:00 AM · Alarm on", x: 400, y: 900, w: 600, h: 80, scrollable: true }),
+  ]},
+  clockTimer: { pkg: "com.android.deskclock", title: "Timer", nodes: () => [
+    N({ text: "Timer", x: 150, y: 170, w: 220, h: 60 }),
+    N({ text: "00:05:00", x: 540, y: 700, w: 640, h: 140 }),
+    N({ text: "5 min", x: 320, y: 980, w: 220, h: 90, clickable: true, goto: "clockTimer" }),
+    N({ text: "Start", x: 540, y: 1150, w: 300, h: 110, clickable: true, goto: "clockRunning" }),
+    N({ text: "Cancel", x: 540, y: 1350, w: 300, h: 110, clickable: true, goto: "clock" }),
+  ]},
+  clockRunning: { pkg: "com.android.deskclock", title: "Timer running", nodes: () => [
+    N({ text: "Timer running", x: 300, y: 170, w: 400, h: 60 }),
+    N({ text: "04:59 remaining", x: 540, y: 700, w: 640, h: 140 }),
+    N({ text: "Pause", x: 400, y: 1000, w: 260, h: 100, clickable: true }),
+    N({ text: "Cancel", x: 700, y: 1000, w: 260, h: 100, clickable: true, goto: "clock" }),
+  ]},
+  food: { pkg: "com.example.food", title: "Foodie", extra: [
+      N({ text: "Taco Fiesta · ₹200", x: 540, y: 1080, w: 800, h: 100, clickable: true, goto: "foodDetail" }),
+    ], nodes: () => [
+    N({ text: "Foodie", x: 150, y: 150, w: 240, h: 60 }),
+    N({ text: "Search restaurants", desc: "Search box", className: "android.widget.EditText", editable: true, x: 540, y: 340, w: 920, h: 110 }),
+    N({ text: "Ramen-ya · ₹300", x: 540, y: 560, w: 800, h: 100, clickable: true, goto: "foodDetail" }),
+    N({ text: "Burger Barn · ₹250", x: 540, y: 740, w: 800, h: 100, clickable: true, goto: "foodDetail" }),
+    N({ text: "Sushi Zen · ₹900", x: 540, y: 920, w: 800, h: 100, clickable: true, goto: "foodDetail" }),
+  ]},
+  foodDetail: { pkg: "com.example.food", title: "Restaurant", nodes: () => [
+    N({ text: "Ramen-ya", x: 300, y: 200, w: 500, h: 80 }),
+    N({ text: "Ramen · ₹300 · 4.6★", x: 420, y: 380, w: 700, h: 90 }),
+    N({ text: "Cheapest ramen on this menu: ₹300", x: 540, y: 620, w: 900, h: 100 }),
+    N({ text: "Choose ramen", x: 540, y: 860, w: 420, h: 110, clickable: true }),
+  ]},
+  photos: { pkg: "com.android.photos", title: "Photos", nodes: () => [
+    N({ text: "Photos", x: 170, y: 150, w: 260, h: 60 }),
+    N({ text: "Beach.jpg", x: 280, y: 450, w: 420, h: 160, clickable: true, goto: "photoView" }),
+    N({ text: "Family.jpg", x: 800, y: 450, w: 420, h: 160, clickable: true, goto: "photoView" }),
+    N({ text: "Screenshot.png", x: 280, y: 760, w: 420, h: 160, clickable: true, goto: "photoView" }),
+    N({ text: "12 items · 2.1 GB", x: 400, y: 1100, w: 600, h: 80 }),
+  ]},
+  photoView: { pkg: "com.android.photos", title: "Photo", nodes: () => [
+    N({ text: "Beach.jpg", x: 300, y: 170, w: 400, h: 60 }),
+    N({ text: "🏖️ Photo preview", x: 540, y: 760, w: 800, h: 200 }),
+    N({ text: "Share", x: 300, y: 1150, w: 240, h: 100, clickable: true }),
+    N({ text: "Delete", x: 700, y: 1150, w: 240, h: 100, clickable: true }),
+  ]},
+  settings: { pkg: "com.android.settings", title: "Settings", nodes: () => [
+    N({ text: "Settings", x: 200, y: 150, w: 320, h: 60 }),
+    N({ text: "Wi-Fi", x: 300, y: 380, w: 400, h: 100, clickable: true, goto: "wifi" }),
+    N({ text: "Bluetooth", x: 340, y: 560, w: 400, h: 100, clickable: true, goto: "settings" }),
+    N({ text: "Display", x: 320, y: 740, w: 400, h: 100, clickable: true, goto: "settings" }),
+    N({ text: "Battery 82%", x: 380, y: 920, w: 500, h: 90 }),
+  ]},
+  wifi: { pkg: "com.android.settings", title: "Wi-Fi", nodes: () => [
+    N({ text: "Wi-Fi", x: 160, y: 150, w: 240, h: 60 }),
+    N({ text: "Connected to HomeNet", x: 500, y: 400, w: 800, h: 90 }),
+    N({ text: "Wi-Fi on", x: 300, y: 600, w: 400, h: 100, clickable: true }),
+  ]},
+  camera: { pkg: "com.android.camera", title: "Camera", nodes: () => [
+    N({ text: "Camera", x: 180, y: 150, w: 280, h: 60 }),
+    N({ text: "📷 Viewfinder", x: 540, y: 800, w: 800, h: 300 }),
+    N({ text: "Take photo", desc: "Shutter", x: 540, y: 1400, w: 320, h: 120, clickable: true, goto: "cameraDone" }),
+  ]},
+  cameraDone: { pkg: "com.android.camera", title: "Saved", nodes: () => [
+    N({ text: "Photo saved ✓", x: 400, y: 400, w: 700, h: 100 }),
+    N({ text: "IMG_2041.jpg · 3.2 MB", x: 540, y: 600, w: 700, h: 90 }),
+  ]},
+  messages: { pkg: "com.example.messages", title: "Messages", nodes: () => [
+    N({ text: "Messages", x: 220, y: 150, w: 340, h: 60 }),
+    N({ text: "Aarav: OpenDive demo at 6?", x: 540, y: 380, w: 900, h: 90, clickable: true }),
+    N({ text: "Mom: call when free", x: 540, y: 560, w: 900, h: 90, clickable: true }),
+    N({ text: "Write a message", desc: "Message box", className: "android.widget.EditText", editable: true, x: 540, y: 1450, w: 920, h: 110 }),
+    N({ text: "Send", x: 900, y: 1450, w: 160, h: 90, clickable: true }),
+  ]},
+};
+
+/* ------------------------------------------------ driver (hands) -- */
+const driver = {
+  current: "home",
+  historyStack: [],
+  revealedExtra: false,
+  typedValues: {}, // screenKey -> {nodeIndex: text}
+  scrolled: false,
+  snapshot() {
+    const def = SCREENS[this.current];
+    let nodes = def.nodes().slice();
+    if (def.extra && this.revealedExtra) nodes = nodes.concat(def.extra);
+    // Apply typed/filter state for the food screen search.
+    const typed = this.typedValues[this.current] || {};
+    nodes = nodes.map((n, i) => {
+      const c = Object.assign({}, n);
+      if (typed[i] != null) c.text = typed[i];
+      return c;
+    });
+    if (this.current === "food" && typed[1]) {
+      const q = typed[1].toLowerCase();
+      nodes = nodes.filter((n, i) => i <= 1 || n.text.toLowerCase().includes(q.split(/\s+/)[0]));
+    }
+    return { packageName: def.pkg, screenWidth: 1080, screenHeight: 1920, nodes };
+  },
+  goto(key, push = true) {
+    if (push && key !== this.current) this.historyStack.push(this.current);
+    this.current = key;
+    render();
+  },
+  reset() {
+    this.current = "home"; this.historyStack = []; this.revealedExtra = false;
+    this.typedValues = {}; this.scrolled = false; render(); movePearl(950, 150, false);
+  },
+  async perform(action) {
+    const snap = this.snapshot();
+    if (action.kind === "TAP" || action.kind === "TAP_XY") {
+      const node = action.kind === "TAP_XY"
+        ? { x: action.x, y: action.y }
+        : P.findNode(snap, action.target);
+      if (!node) { log('Executor: no control matches "' + action.target + '"', "err"); return false; }
+      await movePearl(node.x, node.y, true);
+      const live = snap.nodes.find((n) => P.labelOf(n) === P.labelOf(node)) || node;
+      if (live.goto) { await sleep(250); this.goto(live.goto); }
+      return true;
+    }
+    if (action.kind === "TYPE" || action.kind === "TYPE_AND_SEARCH") {
+      const idx = snap.nodes.findIndex((n) => n.editable);
+      if (idx < 0) { log("Executor: no editable box on this screen", "err"); return false; }
+      const node = snap.nodes[idx];
+      await movePearl(node.x, node.y, true);
+      (this.typedValues[this.current] = this.typedValues[this.current] || {})[idx] = action.text;
+      render();
+      log('Typed "' + action.text + '" into "' + (P.labelOf(node) || "box") + '"', "dim");
+      return true;
+    }
+    if (action.kind === "SCROLL") {
+      await movePearl(540, action.direction === "up" ? 1200 : 700, false);
+      const def = SCREENS[this.current];
+      if (def.extra && !this.revealedExtra) { this.revealedExtra = true; render(); log("Scrolled — more items revealed", "dim"); }
+      else log("Scrolled " + action.direction, "dim");
+      return true;
+    }
+    if (action.kind === "BACK") {
+      const prev = this.historyStack.pop();
+      this.goto(prev || "home", false);
+      return true;
+    }
+    if (action.kind === "HOME") { this.goto("home"); return true; }
+    if (action.kind === "WAIT") { await sleep(Math.min(action.ms || 700, 1500)); return true; }
+    return true;
+  },
+  openApp(name) {
+    const app = APPS.find((a) => a.name.toLowerCase() === name.trim().toLowerCase())
+      || APPS.find((a) => a.name.toLowerCase().includes(name.trim().toLowerCase()));
+    if (!app) return false;
+    this.goto(app.goto);
+    return true;
+  },
+};
+
+/* ------------------------------------------------ rendering ------- */
+function render() {
+  const def = SCREENS[driver.current];
+  const snap = driver.snapshot();
+  const el = $("screen");
+  el.innerHTML = "";
+  const title = document.createElement("div");
+  title.className = "scr-title";
+  title.style.position = "absolute"; title.style.top = "38px"; title.style.left = "16px";
+  title.textContent = def.title;
+  el.appendChild(title);
+  snap.nodes.forEach((n, i) => {
+    if (!P.labelOf(n) && !n.editable) return;
+    if (n.text === def.title && n.y < 250) return; // title drawn once
+    const d = document.createElement("div");
+    d.className = "node" + (n.editable ? " edit" : n.clickable ? " btn" : " txt");
+    d.style.left = (n.x / 1080 * 100) + "%";
+    d.style.top = (n.y / 1920 * 100) + "%";
+    d.dataset.idx = i;
+    if (driver.current === "home" && n.goto && APPS.some((a) => a.name === n.text)) {
+      d.classList.add("app");
+      const app = APPS.find((a) => a.name === n.text);
+      d.innerHTML = '<div class="ico">' + app.ico + "</div>" + n.text;
+    } else {
+      d.textContent = P.labelOf(n) || (n.editable ? "Type here…" : "");
+    }
+    d.title = "Tap with your finger is fine too — the agent uses the same controls.";
+    d.onclick = () => { if (n.goto) driver.goto(n.goto); };
+    el.appendChild(d);
+  });
+  $("dump").textContent = P.promptText(snap);
+  const now = new Date();
+  $("clock").textContent = ((now.getHours() % 12) || 12) + ":" + String(now.getMinutes()).padStart(2, "0");
+}
+
+function movePearl(x, y, pulse) {
+  return new Promise((res) => {
+    const pearl = $("pearl");
+    pearl.style.left = (x / 1080 * 100) + "%";
+    pearl.style.top = (y / 1920 * 100) + "%";
+    if (pulse) {
+      pearl.classList.remove("pulse"); void pearl.offsetWidth;
+      pearl.classList.add("pulse");
+    }
+    setTimeout(res, 520);
+  });
+}
+
+/* ------------------------------------------------ agent loop ------ */
+let cancelled = false;
+function log(line, cls) {
+  const el = $("log");
+  const span = document.createElement("div");
+  if (cls) span.className = cls;
+  span.textContent = line;
+  el.appendChild(span);
+  el.scrollTop = el.scrollHeight;
+}
+
+async function modelDecide(goal, snap, history) {
+  const base = $("apiurl").value.trim().replace(/\/+$/, "");
+  const url = base.endsWith("/v1") ? base + "/chat/completions" : base + "/v1/chat/completions";
+  const hist = history.slice(-6).map((h) => "- " + P.describe(h.action)).join("\n");
+  const user = "GOAL: " + goal + "\n\n" + (hist ? "ALREADY DONE:\n" + hist + "\n\n" : "") +
+    "CURRENT SCREEN:\n" + P.promptText(snap) + "\nReply with ONE JSON action object only.";
+  const headers = { "Content-Type": "application/json" };
+  const key = $("apikey").value.trim();
+  if (key) headers.Authorization = "Bearer " + key;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 45000);
+  try {
+    const r = await fetch(url, {
+      method: "POST", headers, signal: ctrl.signal,
+      body: JSON.stringify({
+        model: $("apimodel").value.trim(), temperature: 0, max_tokens: 220,
+        messages: [{ role: "system", content: P.SYSTEM_PROMPT }, { role: "user", content: user }],
+      }),
+    });
+    if (!r.ok) { log("Model API HTTP " + r.status + " at " + url, "err"); return null; }
+    const data = await r.json();
+    const raw = data && data.choices && data.choices[0] && data.choices[0].message.content;
+    if (!raw) { log("Model returned no content", "err"); return null; }
+    const action = P.parseAction(raw);
+    if (!action) log("Model reply not a valid action: " + String(raw).slice(0, 120), "err");
+    return action;
+  } catch (e) {
+    log("Model call failed (" + e.message + "). Is the server running and reachable from this page?", "err");
+    return null;
+  } finally { clearTimeout(timer); }
+}
+
+async function runAgent() {
+  const goal = $("goal").value.trim();
+  if (!goal) return;
+  cancelled = false;
+  $("go").disabled = true;
+  const history = [];
+  let stagnant = 0, lastSig = null;
+  const RISKY = ["buy now", "purchase", "subscribe", "transfer", "send money", "checkout", "check out", " pay "];
+  log("── Goal: " + goal);
+
+  for (let step = 1; step <= 12; step++) {
+    if (cancelled) { log("Stopped by you.", "err"); break; }
+    if (P.isStopCommand(goal)) { log("Stop word heard.", "err"); break; }
+    const snap = driver.snapshot();
+    const sig = snap.packageName + "|" + snap.nodes.map(P.labelOf).filter(Boolean).slice(0, 25).join(",");
+    if (sig === lastSig) stagnant++; else stagnant = 0;
+    lastSig = sig;
+    if (stagnant >= 3) { log("Stopped: screen not changing.", "err"); break; }
+
+    let action = P.ruleDecide(goal, snap, history);
+    let who = "rules (offline)";
+    if (!action && $("usemodel").checked) {
+      who = "model";
+      action = await modelDecide(goal, snap, history);
+    }
+    if (!action) {
+      const last = history[history.length - 1];
+      if (last && stagnant === 0 && !["WAIT", "NONE"].includes(last.action.kind)) {
+        log("✓ Done: " + P.describe(last.action) + ".", "ok");
+      } else {
+        log("No planner knows this step. Connect a model below, or simplify the goal.", "err");
+      }
+      break;
+    }
+
+    if (action.kind === "TAP") {
+      const t = action.target.toLowerCase();
+      if (RISKY.some((r) => t.includes(r)) || t === "pay" || t.startsWith("pay ")) {
+        log('Safety stop: I will not tap "' + action.target + '" automatically.', "err");
+        break;
+      }
+    }
+
+    log("[" + step + "] (" + who + ") " + P.describe(action));
+    history.push({ action, screen: snap.packageName });
+
+    if (action.kind === "DONE") { log("✓ " + (action.answer || "Done."), "ok"); break; }
+    if (action.kind === "STOP") { log("Stopped: " + action.reason, "err"); break; }
+    if (action.kind === "OPEN_APP") {
+      if (!driver.openApp(action.target)) { log('No app matching "' + action.target + '".', "err"); break; }
+      await sleep(500);
+      continue;
+    }
+    await driver.perform(action);
+    await sleep(action.kind === "TYPE_AND_SEARCH" ? 500 : 300);
+    render();
+    if (step === 12) log("Stopped after 12 steps.", "err");
+  }
+  $("go").disabled = false;
+}
+
+/* ------------------------------------------------ wiring ---------- */
+const EXAMPLES = [
+  { label: "open Clock and tap Timer", goal: "open Clock and tap Timer", screen: "home" },
+  { label: "search ramen near me", goal: "search ramen near me", screen: "food" },
+  { label: "what's the cheapest ramen?", goal: "what is the cheapest ramen on this menu?", screen: "foodDetail" },
+  { label: "open Settings · turn on Wi-Fi", goal: "turn on Wi-Fi", screen: "settings" },
+  { label: "open Camera and tap Take photo", goal: "open Camera and tap Take photo", screen: "home" },
+  { label: "tap Pay now (safety demo)", goal: "tap Pay now", screen: "foodDetail" },
+];
+EXAMPLES.forEach((ex) => {
+  const b = document.createElement("button");
+  b.className = "chip"; b.textContent = ex.label;
+  b.onclick = () => { $("goal").value = ex.goal; driver.reset(); driver.goto(ex.screen, false); };
+  $("chips").appendChild(b);
+});
+
+$("go").onclick = runAgent;
+$("stop").onclick = () => { cancelled = true; log("Stop pressed.", "err"); };
+$("reset").onclick = () => { driver.reset(); log("Phone reset.", "dim"); };
+$("speak").onclick = () => {
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Rec) { log("Speech recognition isn't available in this browser — type the goal.", "err"); return; }
+  const r = new Rec();
+  r.lang = navigator.language || "en";
+  r.onresult = (e) => { $("goal").value = e.results[0][0].transcript; };
+  r.onerror = () => log("Couldn't hear that — try typing.", "err");
+  r.start();
+};
+$("testapi").onclick = async () => {
+  const base = $("apiurl").value.trim().replace(/\/+$/, "");
+  const url = base.endsWith("/v1") ? base + "/models" : base + "/v1/models";
+  $("apitest").textContent = "Testing " + url + " …";
+  try {
+    const headers = {};
+    const key = $("apikey").value.trim();
+    if (key) headers.Authorization = "Bearer " + key;
+    const r = await fetch(url, { headers });
+    const data = await r.json().catch(() => ({}));
+    const ids = (data.data || []).map((m) => m.id).slice(0, 6).join(", ");
+    $("apitest").textContent = r.ok ? ("Connected ✓ " + (ids ? "models: " + ids : "")) : ("HTTP " + r.status + " — check URL/port.");
+  } catch (e) {
+    $("apitest").textContent = "Could not reach " + url + " (" + e.message + "). Start Ollama/llama.cpp first — see docs/MODELS.md.";
+  }
+};
+$("arenaPreset").onclick = () => {
+  $("apiurl").value = "https://api.arena.ai/v1";
+  $("apimodel").value = "arena-auto";
+  $("usemodel").checked = true;
+  $("apitest").textContent = "Arena preset loaded. Paste your Arena API key (platform.arena.ai → API Keys) into the key field, then Test / Find models. Note: browsers may block this call from a hosted page (CORS/HTTPS) — the Android app is the reliable path. See docs/ARENA_API.md.";
+  log("Arena.ai preset: https://api.arena.ai/v1 · model arena-auto. Paste your key above.", "dim");
+};
+$("findmodels").onclick = async () => {
+  const base = $("apiurl").value.trim().replace(/\/+$/, "");
+  const url = base.endsWith("/v1") ? base + "/models" : base + "/v1/models";
+  $("apitest").textContent = "Asking " + url + " for models …";
+  try {
+    const headers = {};
+    const key = $("apikey").value.trim();
+    if (key) headers.Authorization = "Bearer " + key;
+    const r = await fetch(url, { headers });
+    const data = await r.json().catch(() => ({}));
+    const ids = (data.data || []).map((m) => m.id).filter(Boolean);
+    if (!r.ok) {
+      const msg = data && data.error && data.error.message ? data.error.message : ("HTTP " + r.status);
+      $("apitest").textContent = "Error: " + msg;
+      return;
+    }
+    const dl = $("modellist");
+    dl.innerHTML = "";
+    ids.forEach((id) => { const o = document.createElement("option"); o.value = id; dl.appendChild(o); });
+    $("apitest").textContent = ids.length ? ("Found " + ids.length + " model(s) — tap the Model field to pick one. First: " + ids.slice(0, 6).join(", ")) : "No models returned.";
+    if (ids.length && !$("apimodel").value) $("apimodel").value = ids[0];
+  } catch (e) {
+    $("apitest").textContent = "Could not reach " + url + " (" + e.message + "). From a hosted page the browser may block it — use the Android app instead (docs/ARENA_API.md).";
+  }
+};
+$("usemodel").onchange = (e) => { localStorage.setItem("od_useModel", e.target.checked ? "1" : "0"); };
+if (localStorage.getItem("od_useModel") === "0") $("usemodel").checked = false;
+
+driver.reset();
+log("Simulator ready. Try: open Clock and tap Timer", "ok");
+log("Rules run locally in your browser — same logic as the Android app.", "dim");
+</script>
+</body>
+</html>
