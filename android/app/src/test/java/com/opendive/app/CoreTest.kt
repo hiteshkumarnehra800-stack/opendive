@@ -341,6 +341,112 @@ class CoreTest {
         assertEquals("http://127.0.0.1:11434/v1", HttpChatClient.normalize("http://127.0.0.1:11434/"))
     }
 
+    // ---------------------------------------------------------- v0.5 plans
+
+    @Test fun parsePlanBatchThinkExpect() {
+        val raw = """{"think":"Timer tab is visible","expect":"00:05:00","actions":[{"action":"tap","target":"Timer"},{"action":"wait_for","text":"00:05:00"},{"action":"done","answer":"timer open"}]}"""
+        val plan = ActionParser.parsePlan(raw)
+        assertEquals("Timer tab is visible", plan.think)
+        assertEquals("00:05:00", plan.expect)
+        assertEquals(3, plan.actions.size)
+        assertEquals(Action.Kind.TAP, plan.actions[0].kind)
+        assertEquals("Timer", plan.actions[0].target)
+        assertEquals(Action.Kind.WAIT_FOR, plan.actions[1].kind)
+        assertEquals("00:05:00", plan.actions[1].target)
+        assertEquals(Action.Kind.DONE, plan.actions[2].kind)
+    }
+
+    @Test fun parsePlanFallsBackToSingleLegacyAction() {
+        val plan = ActionParser.parsePlan("""{"action":"tap","target":"Timer","expect":"Timer"}""")
+        assertEquals(1, plan.actions.size)
+        assertEquals("Timer", plan.expect)
+        // Garbage stays empty (engine then tries the next planner / stops).
+        assertTrue(ActionParser.parsePlan("no json here").isEmpty)
+    }
+
+    @Test fun parseWaitForLongPressAndIndexTap() {
+        val wf = ActionParser.parse("""{"action":"wait_for","text":"Loading","ms":4000}""")!!
+        assertEquals(Action.Kind.WAIT_FOR, wf.kind)
+        assertEquals("Loading", wf.target)
+        assertEquals(4000L, wf.ms)
+        val lp = ActionParser.parse("""{"action":"long_press","index":2}""")!!
+        assertEquals(Action.Kind.LONG_PRESS, lp.kind)
+        assertEquals(2, lp.index)
+        val it = ActionParser.parse("""{"action":"tap","index":1}""")!!
+        assertEquals(Action.Kind.TAP, it.kind)
+        assertEquals(1, it.index)
+    }
+
+    @Test fun modelResolvesIndexTapAgainstSnapshot() {
+        val model = ModelPlanner(object : ChatClient {
+            override fun complete(system: String, user: String): String =
+                """{"think":"tap timer tab","expect":"Timer","actions":[{"action":"tap","index":2}]}"""
+        })
+        val snap = clockScreen()
+        val plan = model.decidePlan("open the timer", snap, emptyList())
+        assertEquals(1, plan.actions.size)
+        assertEquals(Action.Kind.TAP, plan.actions[0].kind)
+        assertEquals("Timer", plan.actions[0].target) // index 2 = Timer node, resolved to its label
+        assertEquals(-1, plan.actions[0].index)
+        assertEquals("tap timer tab", plan.think)
+    }
+
+    @Test fun engineExecutesBatchPlanWithWaitFor() {
+        val clock2 = ScreenSnapshot(packageName = "com.android.deskclock", nodes = listOf(
+            UiNode(text = "Timer", x = 540, y = 400, clickable = true),
+            UiNode(text = "00:05:00", x = 540, y = 800)
+        ))
+        val driver = FakeDriver(listOf(clockScreen(), clock2))
+        var calls = 0
+        val model = ModelPlanner(object : ChatClient {
+            override fun complete(system: String, user: String): String {
+                calls++
+                return if (calls == 1)
+                    """{"think":"open timer and confirm","expect":"00:05:00","actions":[{"action":"tap","target":"Timer"},{"action":"wait_for","text":"00:05:00"}]}"""
+                else """{"action":"done","answer":"timer ready"}"""
+            }
+        })
+        val engine = AgentEngine(driver, listOf(model), sleepMs = {})
+        val r = engine.run("xyzzy model task", maxSteps = 6)
+        assertTrue(r.success)
+        assertEquals("timer ready", r.answer)
+        assertTrue(driver.performed.any { it.kind == Action.Kind.TAP && it.target == "Timer" })
+        assertEquals(2, calls) // one batch round-trip + final done
+    }
+
+    @Test fun engineVerifiesExpectAndBacksOutOnMiss() {
+        val driver = FakeDriver(listOf(clockScreen(), clockScreen()))
+        var calls = 0
+        val model = ModelPlanner(object : ChatClient {
+            override fun complete(system: String, user: String): String {
+                calls++
+                return if (calls == 1)
+                    """{"think":"tap timer","expect":"NoSuchLabelZZZ","actions":[{"action":"tap","target":"Timer"}]}"""
+                else """{"action":"done","answer":"recovered"}"""
+            }
+        })
+        val engine = AgentEngine(driver, listOf(model), sleepMs = {})
+        val r = engine.run("xyzzy model task", maxSteps = 6)
+        assertTrue(r.success)
+        assertEquals("recovered", r.answer)
+        // Expectation missed AND screen unchanged -> smart back-out fired.
+        assertTrue("expected a BACK back-out, performed=${driver.performed}", driver.performed.any { it.kind == Action.Kind.BACK })
+        assertTrue(r.steps.any { it.note.contains("not seen") })
+        assertTrue(r.steps.any { it.note.contains("backed out") })
+    }
+
+    @Test fun screenMemoryCarriesFailuresAndVisits() {
+        val history = listOf(
+            Step(Action(Action.Kind.TAP, target = "Timer"), "com.android.deskclock", "s1", "expected 'X' — not seen"),
+            Step(Action(Action.Kind.BACK), "", "s1", "backed out: expected 'X' — not seen")
+        )
+        val mem = ModelPlanner.buildMemory(history)
+        assertTrue(mem.contains("com.android.deskclock"))
+        assertTrue(mem.contains("not seen"))
+        assertTrue(mem.contains("warnings"))
+        assertEquals("", ModelPlanner.buildMemory(emptyList()))
+    }
+
     @Test fun engineCancellation() {
         val driver = FakeDriver(listOf(clockScreen()))
         val engine = AgentEngine(driver, listOf(RulePlanner.asPlanner), sleepMs = {})

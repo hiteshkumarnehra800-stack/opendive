@@ -21,6 +21,13 @@ from visible screen text. Untick **“Use model planner”** in the app for pure
 Phone-control needs a model that follows a strict “reply with one JSON object” instruction.
 1.5B–3B instruct models at Q4 quantisation are the sweet spot: reliable, fast, phone-friendly.
 
+Since v0.5 the app asks for a **plan reply** — `{"think":"…","expect":"…","actions":[…]}` with
+1–4 predictable actions (tap-by-index preferred), executed from one round-trip and verified
+against the `expect` label afterwards. Models that only manage the older single-action reply
+(`{"action":"tap",…}`) still work — it is treated as a one-action plan. Bigger cloud models
+(Arena router, GPT-4o-mini, Claude Haiku, Gemini Flash…) handle plans best; small local models
+can start with single actions and grow into plans as you tune the prompt/provider.
+
 | Model id | Size (Q4) | RAM needed | Get it |
 |---|---|---|---|
 | `qwen2.5:3b` ⭐ default | ~1.9 GB | ~4 GB | `ollama pull qwen2.5:3b` · [HF](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF) |

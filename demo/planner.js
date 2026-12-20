@@ -95,7 +95,7 @@
     const lower = g.toLowerCase();
     const alreadyTapped = (label) => history.some((h) => h.action.kind === "TAP" && (h.action.target || "").toLowerCase() === label.toLowerCase());
     const alreadyOpened = (app) => history.some((h) => h.action.kind === "OPEN_APP" && (h.action.target || "").toLowerCase() === app.toLowerCase());
-    const A = (kind, extra) => Object.assign({ kind, target: "", text: "", x: 0, y: 0, ms: 700, direction: "down", answer: "", reason: "" }, extra || {});
+    const A = (kind, extra) => Object.assign({ kind, target: "", text: "", x: 0, y: 0, ms: 700, direction: "down", answer: "", reason: "", index: -1 }, extra || {});
 
     if (lower === "back" || lower === "go back" || lower === "press back") return A("BACK");
     if (lower === "home" || lower === "go home" || lower === "go to home") return A("HOME");
@@ -315,13 +315,24 @@
     if (!m) return null;
     const str = (k) => (typeof m[k] === "string" ? m[k] : "");
     const num = (k) => (typeof m[k] === "number" ? Math.trunc(m[k]) : 0);
-    const A = (kind, extra) => Object.assign({ kind, target: "", text: "", x: 0, y: 0, ms: 700, direction: "down", answer: "", reason: "" }, extra || {});
+    const A = (kind, extra) => Object.assign({ kind, target: "", text: "", x: 0, y: 0, ms: 700, direction: "down", answer: "", reason: "", index: -1 }, extra || {});
     switch (str("action").toLowerCase().trim()) {
       case "tap": case "click": case "press": case "select": {
         const t = str("target") || str("text");
-        if (!t && !num("x") && !num("y")) return null;
-        return t ? A("TAP", { target: t }) : A("TAP_XY", { x: num("x"), y: num("y") });
+        const idx = ("index" in m) ? num("index") : -1;
+        if (t) return A("TAP", { target: t, index: idx });
+        if (idx >= 0) return A("TAP", { index: idx });
+        if (!num("x") && !num("y")) return null;
+        return A("TAP_XY", { x: num("x"), y: num("y") });
       }
+      case "long_press": case "longpress": case "hold": {
+        const t = str("target") || str("text");
+        const idx = ("index" in m) ? num("index") : -1;
+        if (t || idx >= 0) return A("LONG_PRESS", { target: t, index: idx });
+        return A("LONG_PRESS", { x: num("x"), y: num("y") });
+      }
+      case "wait_for": case "wait_until": case "wait_for_text":
+        return A("WAIT_FOR", { target: str("text") || str("target"), ms: Math.min(10000, Math.max(0, num("ms"))) });
       case "tap_xy": case "tap_at": return A("TAP_XY", { x: num("x"), y: num("y") });
       case "type": case "type_text": case "set_text": return A("TYPE", { text: str("text") || str("target") });
       case "type_and_search": case "search": case "search_and_tap": return A("TYPE_AND_SEARCH", { text: str("text") || str("target") });
@@ -336,6 +347,70 @@
       case "stop": case "give_up": case "cannot": return A("STOP", { reason: str("reason") || str("answer") || "model stopped" });
       default: return null;
     }
+  }
+
+  // Port of ActionParser.parsePlan (v0.5): {think, expect, actions:[...]} with single-action fallback.
+  function extractStringField(src, field) {
+    const key = '"' + field + '"';
+    const k = src.indexOf(key);
+    if (k < 0) return "";
+    const colon = src.indexOf(":", k + key.length);
+    if (colon < 0) return "";
+    let i = colon + 1;
+    while (i < src.length && /\s/.test(src[i])) i++;
+    if (src[i] !== '"') return "";
+    i++;
+    let out = "";
+    while (i < src.length) {
+      const c = src[i++];
+      if (c === '"') return out.trim();
+      if (c === "\\") { if (i < src.length) { const e = src[i++]; out += e === "n" ? "\n" : e === "t" ? "\t" : e === "r" ? "\r" : e; } }
+      else out += c;
+    }
+    return "";
+  }
+
+  function parsePlan(raw) {
+    raw = raw || "";
+    const think = extractStringField(raw, "think");
+    const expect = extractStringField(raw, "expect");
+    const arrStart = raw.indexOf('"actions"');
+    if (arrStart >= 0) {
+      const bracket = raw.indexOf("[", arrStart);
+      if (bracket >= 0) {
+        const actions = [];
+        let i = bracket + 1;
+        while (i < raw.length && actions.length < 6) {
+          const objStart = raw.indexOf("{", i);
+          if (objStart < 0) break;
+          const obj = extractObject(raw.slice(objStart));
+          if (!obj) break;
+          const a = parseAction(obj);
+          if (a) actions.push(a);
+          i = objStart + obj.length;
+          const close = raw.indexOf("]", i);
+          const nextObj = raw.indexOf("{", i);
+          if (close >= 0 && (nextObj < 0 || close < nextObj)) break;
+        }
+        if (actions.length) return { actions, think, expect };
+      }
+    }
+    const single = parseAction(raw);
+    return { actions: single ? [single] : [], think, expect };
+  }
+
+  // Port of ModelPlanner.resolveIndex: ground an index tap on the snapshot nodes.
+  function resolveIndex(a, snap) {
+    if (!a || a.index < 0) return a;
+    if (a.kind !== "TAP" && a.kind !== "LONG_PRESS") return a;
+    const node = (snap.nodes || [])[a.index];
+    if (!node) return a;
+    const label = labelOf(node);
+    if (label && !a.target) return Object.assign({}, a, { target: label, index: -1 });
+    return Object.assign({}, a, {
+      kind: a.kind === "LONG_PRESS" ? "LONG_PRESS" : "TAP_XY",
+      x: node.x || 0, y: node.y || 0, index: -1,
+    });
   }
 
   function isStopCommand(goal) {
@@ -356,6 +431,8 @@
       case "BACK": return "back";
       case "HOME": return "home";
       case "WAIT": return "wait " + a.ms + "ms";
+      case "WAIT_FOR": return 'wait for "' + a.target + '"';
+      case "LONG_PRESS": return 'long-press "' + a.target + '"';
       case "DONE": return "done: " + a.answer;
       case "STOP": return "stop: " + a.reason;
       default: return "nothing";
@@ -364,26 +441,24 @@
 
   const api = {
     labelOf, isSearchBox, findNode, promptText, cleanTarget,
-    answerFromScreen, ruleDecide, parseAction, parseFlatObject,
+    answerFromScreen, ruleDecide, parseAction, parsePlan, parseFlatObject, resolveIndex,
     isStopCommand, describe, effectiveSegment,
     SYSTEM_PROMPT:
       "You are the brain of OpenDive, an agent that operates an Android phone. " +
       "You see a text snapshot of the screen: numbered nodes with label, type, and centre coordinates. " +
-      "Output ONLY one JSON object, no prose, no markdown. Allowed forms:\n" +
-      "{\"action\":\"tap\",\"target\":\"<exact visible label>\"}\n" +
-      "{\"action\":\"tap_xy\",\"x\":<int>,\"y\":<int>}\n" +
-      "{\"action\":\"type\",\"text\":\"<text to type into the focused box>\"}\n" +
-      "{\"action\":\"type_and_search\",\"text\":\"<query to type in a search box and submit>\"}\n" +
-      "{\"action\":\"open_app\",\"app\":\"<app name>\"}\n" +
-      "{\"action\":\"scroll\",\"direction\":\"up\"|\"down\"}\n" +
-      "{\"action\":\"back\"}\n{\"action\":\"home\"}\n" +
-      "{\"action\":\"done\",\"answer\":\"<short answer for the user>\"}\n" +
-      "{\"action\":\"stop\",\"reason\":\"<why you cannot continue>\"}\n" +
-      "Rules: prefer tap with a label copied exactly from the screen. " +
-      "Do NOT invent labels that are not visible. " +
-      "Never tap anything labelled pay, buy, purchase, subscribe, send money or transfer. " +
-      "If the goal is already achieved on this screen, reply done with a one-line answer. " +
-      "If the needed control is not visible, scroll instead of guessing."
+      "Reply with ONE plan JSON object, no prose, no markdown:\n" +
+      "{\"think\":\"<one short sentence>\",\"expect\":\"<label visible AFTER>\",\"actions\":[{...},{...}]}\n" +
+      "Actions: {\"action\":\"tap\",\"index\":<node number>} (preferred), " +
+      "{\"action\":\"tap\",\"target\":\"<exact label>\"}, {\"action\":\"tap_xy\",\"x\":<int>,\"y\":<int>}, " +
+      "{\"action\":\"long_press\",\"index\":<n>}, {\"action\":\"type\",\"text\":\"...\"}, " +
+      "{\"action\":\"type_and_search\",\"text\":\"...\"}, {\"action\":\"open_app\",\"app\":\"...\"}, " +
+      "{\"action\":\"scroll\",\"direction\":\"up\"|\"down\"}, {\"action\":\"wait_for\",\"text\":\"<label>\"}, " +
+      "{\"action\":\"back\"}, {\"action\":\"home\"}, {\"action\":\"expand_quick_settings\"}, " +
+      "{\"action\":\"done\",\"answer\":\"...\"}, {\"action\":\"stop\",\"reason\":\"...\"}\n" +
+      "Rules: 1-4 predictable actions per plan. Prefer index taps. Do NOT invent labels that are not visible. " +
+      "Never tap pay/buy/subscribe/transfer controls. Set expect to a label your actions should reveal — it is verified. " +
+      "If MEMORY warns of a failed expectation, choose a different approach. " +
+      "If the goal is already achieved, reply done."
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;

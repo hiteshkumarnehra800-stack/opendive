@@ -146,4 +146,27 @@ check("prompt text has coords and tap flags", () => {
   assert.ok(t.includes("@(540,400)")); assert.ok(t.includes("tap"));
 });
 
+
+check("v0.5 parsePlan batch with think/expect", () => {
+  const plan = P.parsePlan('{"think":"timer tab visible","expect":"00:05:00","actions":[{"action":"tap","target":"Timer"},{"action":"wait_for","text":"00:05:00"},{"action":"done","answer":"open"}]}');
+  assert.strictEqual(plan.think, "timer tab visible");
+  assert.strictEqual(plan.expect, "00:05:00");
+  assert.strictEqual(plan.actions.length, 3);
+  assert.strictEqual(plan.actions[0].kind, "TAP");
+  assert.strictEqual(plan.actions[1].kind, "WAIT_FOR");
+  assert.strictEqual(plan.actions[2].kind, "DONE");
+  const single = P.parsePlan('{"action":"tap","target":"Timer"}');
+  assert.strictEqual(single.actions.length, 1);
+  assert.strictEqual(P.parsePlan("garbage").actions.length, 0);
+});
+check("v0.5 index tap resolves to node label", () => {
+  const a = P.parseAction('{"action":"tap","index":2}');
+  assert.strictEqual(a.kind, "TAP"); assert.strictEqual(a.index, 2);
+  const snap = { nodes: [{ text: "Clock" }, { text: "Alarm" }, { text: "Timer", x: 540, y: 400 }] };
+  const r = P.resolveIndex(a, snap);
+  assert.strictEqual(r.target, "Timer"); assert.strictEqual(r.index, -1);
+  const lp = P.parseAction('{"action":"long_press","index":0}');
+  assert.strictEqual(lp.kind, "LONG_PRESS");
+});
+
 console.log(`\nAll ${passed} planner checks passed.`);

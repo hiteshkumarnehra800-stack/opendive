@@ -167,6 +167,22 @@ class DiveAccessibilityService : AccessibilityService(), ScreenDriver {
             Thread.sleep(110)
             gesture(action.x, action.y)
         }
+        Action.Kind.LONG_PRESS -> {
+            val (snap, pairs) = collectLive()
+            val wanted = snap.find(action.target)
+            val live = pairs.firstOrNull { it.first == wanted }?.second
+                ?: pairs.firstOrNull { action.target.isNotBlank() && it.first.label().contains(action.target, ignoreCase = true) }?.second
+            if (live != null) {
+                val (cx, cy) = liveCenter(live)
+                AgentBus.moveCursor(cx, cy)
+                Thread.sleep(110)
+                gestureLongPress(cx, cy)
+            } else if (action.x != 0 || action.y != 0) {
+                AgentBus.moveCursor(action.x, action.y)
+                Thread.sleep(110)
+                gestureLongPress(action.x, action.y)
+            } else false
+        }
         Action.Kind.EXPAND_QUICK_SETTINGS -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
         Action.Kind.TYPE -> {
             val (_, pairs) = collectLive()
@@ -213,7 +229,7 @@ class DiveAccessibilityService : AccessibilityService(), ScreenDriver {
         Action.Kind.SWIPE -> swipeGesture(!action.direction.contains("up"))
         Action.Kind.BACK -> performGlobalAction(GLOBAL_ACTION_BACK)
         Action.Kind.HOME -> performGlobalAction(GLOBAL_ACTION_HOME)
-        Action.Kind.WAIT, Action.Kind.DONE, Action.Kind.STOP, Action.Kind.NONE, Action.Kind.OPEN_APP -> true
+        Action.Kind.WAIT, Action.Kind.WAIT_FOR, Action.Kind.DONE, Action.Kind.STOP, Action.Kind.NONE, Action.Kind.OPEN_APP -> true
     }
 
     override fun openApp(name: String): Boolean {
@@ -281,6 +297,12 @@ class DiveAccessibilityService : AccessibilityService(), ScreenDriver {
         cm.setPrimaryClip(ClipData.newPlainText("opendive", text))
         Thread.sleep(80)
         return node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+    }
+
+    private fun gestureLongPress(x: Int, y: Int): Boolean {
+        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()); lineTo(x.toFloat() + 1f, y.toFloat() + 1f) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 650)
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 
     private fun gesture(x: Int, y: Int): Boolean {

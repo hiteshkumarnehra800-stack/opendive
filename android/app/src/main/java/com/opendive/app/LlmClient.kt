@@ -73,7 +73,7 @@ class HttpChatClient(
             val body = JSONObject()
                 .put("model", model)
                 .put("temperature", 0)
-                .put("max_tokens", 220)
+                .put("max_tokens", 400)
                 .put("stream", true)
                 .put("messages", JSONArray()
                     .put(JSONObject().put("role", "system").put("content", system))
@@ -104,7 +104,7 @@ class HttpChatClient(
                         if (payload == "[DONE]") break
                         val delta = extractDeltaContent(payload)
                         if (!delta.isNullOrEmpty()) streamed.append(delta)
-                        if (ActionParser.parse(streamed.toString()) != null) return streamed.toString()
+                        if (MiniJson.extractObject(streamed.toString()) != null && !ActionParser.parsePlan(streamed.toString()).isEmpty) return streamed.toString()
                     } else if (trimmed.isNotEmpty()) {
                         rawBody.append(line)
                     }
@@ -145,7 +145,7 @@ class HttpChatClient(
                 .put(JSONObject().put("type", "text").put("text", user))
             val body = JSONObject()
                 .put("model", model)
-                .put("max_tokens", 220)
+                .put("max_tokens", 400)
                 .put("system", system)
                 .put("messages", JSONArray()
                     .put(JSONObject().put("role", "user").put("content", content)))
