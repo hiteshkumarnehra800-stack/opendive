@@ -21,3 +21,6 @@ models/
 # OS
 .DS_Store
 Thumbs.db
+
+# Local-only launch drafts (never commit)
+launch-posts-local.md
