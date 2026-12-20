@@ -581,8 +581,7 @@ class CoreTest {
         }
     }
 
-    @Test(timeout = 15000) fun enginePausesAndResumes() { // BISECT-DISABLED
-        return // TODO(ci-bisect): re-enable once hang isolated
+    @Test(timeout = 15000) fun enginePausesAndResumes() {
         // Pause releases after 5 engine sleeps: awaitResume must wait
         // (announcing once), then the run proceeds normally.
         var sleeps = 0
@@ -603,8 +602,7 @@ class CoreTest {
         assertTrue("pause should be announced", logs.any { it.contains("Paused") })
     }
 
-    @Test fun busListenersFire() { // BISECT-DISABLED
-        return // TODO(ci-bisect)
+    @Test fun busListenersFire() {
         var answers = 0
         var commands = 0
         AgentBus.answerListener = { answers++ }

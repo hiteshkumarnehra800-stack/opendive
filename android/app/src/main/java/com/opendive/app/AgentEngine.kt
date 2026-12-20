@@ -53,9 +53,11 @@ class AgentEngine(
          * into this run's action budget.
          */
         initialHistory: List<Step> = emptyList(),
-        isCancelled: () -> Boolean = { false },
         /** Pause (v1.0): engine waits at checkpoints while true. */
-        isPaused: () -> Boolean = { false }
+        isPaused: () -> Boolean = { false },
+        // NOTE: isCancelled stays LAST so trailing-lambda call sites
+        // (engine.run(goal, maxSteps) { ... }) keep binding to it.
+        isCancelled: () -> Boolean = { false }
     ): AgentResult {
         val history = initialHistory.toMutableList()
         var stagnant = 0
