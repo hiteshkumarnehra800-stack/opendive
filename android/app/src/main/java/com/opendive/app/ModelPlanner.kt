@@ -10,18 +10,17 @@ interface ChatClient {
 }
 
 /**
- * Planner backed by a small open-source model served through any
- * OpenAI-compatible API:
- *  - Ollama (PC or phone):   http://<host>:11434/v1   model like "qwen2.5:3b"
- *  - llama.cpp server:       http://<host>:8080/v1    model like "qwen2.5-1.5b-instruct"
- *  - LM Studio:              http://<host>:1234/v1
- *  - OpenDive's own server:  http://<host>:8765/v1    (see server/)
- *  - Any OpenAI-compatible cloud endpoint with your own (free-tier) key.
+ * Planner backed by a small open-source (or any API-key) model.
  *
- * The model receives a compact text snapshot of the screen plus the goal
- * and history, and must reply with exactly one JSON action object.
- * Small models (1.5B-3B, Q4) are good enough for this because the rule
- * planner already handled everything deterministic.
+ * v0.5 plan protocol: the model replies with ONE plan object —
+ * `{"think": "...", "expect": "...", "actions": [{...}, ...]}` — a short
+ * sequence executed back-to-back from a single round-trip (fewer model
+ * calls = less waiting than one-action-per-call agents), stating what it
+ * expects to see afterwards so the engine can verify the result.
+ * Legacy single-action replies still parse fine.
+ *
+ * Grounding prefers the numbered nodes in the snapshot: replying with
+ * `{"action":"tap","index":N}` is unambiguous — no label guessing.
  */
 class ModelPlanner(
     private val client: ChatClient,
@@ -30,43 +29,104 @@ class ModelPlanner(
 
     override val name: String = "model"
 
-    override fun decide(goal: String, snap: ScreenSnapshot, history: List<Step>): Action? {
-        val hist = history.takeLast(6).joinToString("\n") { "- ${it.action.describe()}" }
+    override fun decide(goal: String, snap: ScreenSnapshot, history: List<Step>): Action? =
+        decidePlan(goal, snap, history).actions.firstOrNull()
+
+    override fun decidePlan(goal: String, snap: ScreenSnapshot, history: List<Step>): PlanReply {
         val user = buildString {
             append("GOAL: ").append(goal).append("\n\n")
-            if (hist.isNotBlank()) append("ALREADY DONE:\n").append(hist).append("\n\n")
-            append("CURRENT SCREEN:\n").append(snap.toPromptText())
-            append("\nReply with ONE JSON action object only.")
+            val memory = buildMemory(history)
+            if (memory.isNotBlank()) append("MEMORY:\\n").append(memory).append("\\n\\n")
+            append("CURRENT SCREEN:\\n").append(snap.toPromptText())
+            append("\\nReply with ONE plan JSON object only.")
         }
         val raw = (if (snap.hasImage) client.completeWithImage(SYSTEM_PROMPT, user, snap.imageBase64)
                    else client.complete(SYSTEM_PROMPT, user)) ?: run {
             val detail = (client as? HttpChatClient)?.lastError
             log("model: no response" + (detail?.let { " — $it" } ?: " (is the API running at the configured URL?)"))
-            return null
+            return PlanReply()
         }
-        val action = ActionParser.parse(raw)
-        if (action == null) log("model: could not parse reply: ${raw.take(120)}")
-        return action
+        val reply = ActionParser.parsePlan(raw)
+        if (reply.isEmpty) {
+            log("model: could not parse reply: ${raw.take(120)}")
+            return reply
+        }
+        if (reply.think.isNotBlank()) log("model think: ${reply.think}")
+        return reply.copy(actions = reply.actions.map { resolveIndex(it, snap) })
+    }
+
+    /**
+     * Resolve index-grounded taps against the snapshot: a labelled node
+     * becomes a label tap (executor re-finds it live), an unlabelled node
+     * becomes a tap at its centre coordinates. Out-of-range indexes are
+     * left as-is and simply won't match anything.
+     */
+    fun resolveIndex(action: Action, snap: ScreenSnapshot): Action {
+        if (action.index < 0) return action
+        if (action.kind !in setOf(Action.Kind.TAP, Action.Kind.LONG_PRESS)) return action
+        val node = snap.nodes.getOrNull(action.index) ?: return action
+        val label = node.label()
+        return if (label.isNotBlank() && action.target.isBlank()) {
+            action.copy(target = label, index = -1)
+        } else {
+            action.copy(kind = if (action.kind == Action.Kind.LONG_PRESS) Action.Kind.LONG_PRESS else Action.Kind.TAP_XY,
+                x = node.x, y = node.y, index = -1)
+        }
     }
 
     companion object {
+        /**
+         * Compact screen memory fed back to the model each turn: where it
+         * has been, what it did, which expectations failed, where it had
+         * to back out — so long tasks don't repeat or contradict themselves.
+         */
+        fun buildMemory(history: List<Step>): String {
+            if (history.isEmpty()) return ""
+            val sb = StringBuilder()
+            val visits = history.map { it.screenPackage }.filter { it.isNotBlank() }.distinct()
+            if (visits.isNotEmpty()) sb.append("apps visited: ").append(visits.joinToString(" -> ")).append("\\n")
+            history.takeLast(8).forEach { st ->
+                sb.append("- ").append(st.action.describe())
+                if (st.note.isNotBlank()) sb.append("  [").append(st.note).append(']')
+                sb.append("\\n")
+            }
+            val failed = history.mapNotNull { st ->
+                if (st.note.contains("not seen") || st.note.contains("backed out")) st.note else null
+            }
+            if (failed.isNotEmpty()) {
+                sb.append("warnings (do not repeat these):\\n")
+                failed.takeLast(3).forEach { sb.append("- ").append(it).append("\\n") }
+            }
+            return sb.toString().trim()
+        }
+
         const val SYSTEM_PROMPT =
             "You are the brain of OpenDive, an agent that operates an Android phone. " +
-            "You see a text snapshot of the screen: numbered nodes with label, type, and centre coordinates. " +
-            "Output ONLY one JSON object, no prose, no markdown. Allowed forms:\n" +
-            "{\"action\":\"tap\",\"target\":\"<exact visible label>\"}\n" +
-            "{\"action\":\"tap_xy\",\"x\":<int>,\"y\":<int>}\n" +
-            "{\"action\":\"type\",\"text\":\"<text to type into the focused box>\"}\n" +
-            "{\"action\":\"type_and_search\",\"text\":\"<query to type in a search box and submit>\"}\n" +
-            "{\"action\":\"open_app\",\"app\":\"<app name>\"}\n" +
-            "{\"action\":\"scroll\",\"direction\":\"up\"|\"down\"}\n" +
-            "{\"action\":\"back\"}\n{\"action\":\"home\"}\n{\"action\":\"expand_quick_settings\"}\n" +
-            "{\"action\":\"done\",\"answer\":\"<short answer for the user>\"}\n" +
-            "{\"action\":\"stop\",\"reason\":\"<why you cannot continue>\"}\n" +
-            "Rules: prefer tap with a label copied exactly from the screen. " +
-            "Do NOT invent labels that are not visible. " +
-            "Never tap anything labelled pay, buy, purchase, subscribe, send money or transfer. " +
-            "If the goal is already achieved on this screen, reply done with a one-line answer. " +
-            "If the needed control is not visible, scroll instead of guessing."
+            "You see a text snapshot: numbered nodes with label, type and centre coordinates. " +
+            "Reply with ONE plan JSON object, no prose, no markdown:\\n" +
+            "{\\"think\\":\\"<one short sentence: what you see and what you'll do>\\"," +
+            "\\"expect\\":\\"<label that should be visible AFTER your actions>\\"," +
+            "\\"actions\\":[{...},{...}]}\\n" +
+            "Each action is one of:\\n" +
+            "{\\"action\\":\\"tap\\",\\"index\\":<node number>}  (PREFERRED grounding)\\n" +
+            "{\\"action\\":\\"tap\\",\\"target\\":\\"<exact visible label>\\"}\\n" +
+            "{\\"action\\":\\"tap_xy\\",\\"x\\":<int>,\\"y\\":<int>}\\n" +
+            "{\\"action\\":\\"long_press\\",\\"index\\":<node number>}\\n" +
+            "{\\"action\\":\\"type\\",\\"text\\":\\"<text into the focused box>\\"}\\n" +
+            "{\\"action\\":\\"type_and_search\\",\\"text\\":\\"<query>\\"}\\n" +
+            "{\\"action\\":\\"open_app\\",\\"app\\":\\"<app name>\\"}\\n" +
+            "{\\"action\\":\\"scroll\\",\\"direction\\":\\"up\\"|\\"down\\"}\\n" +
+            "{\\"action\\":\\"wait_for\\",\\"text\\":\\"<label to wait until visible>\\"}\\n" +
+            "{\\"action\\":\\"back\\"} {\\"action\\":\\"home\\"} {\\"action\\":\\"expand_quick_settings\\"}\\n" +
+            "{\\"action\\":\\"done\\",\\"answer\\":\\"<one-line answer>\\"} " +
+            "{\\"action\\":\\"stop\\",\\"reason\\":\\"<why>\\"}\\n" +
+            "Rules: 1-4 actions per plan, only ones whose effect you can predict from THIS screen " +
+            "(e.g. tap a tab, then type into the box it opens). Prefer index taps over labels. " +
+            "Never invent labels that are not visible. Never tap pay/buy/subscribe/transfer/send-money controls. " +
+            "Set expect to a label your actions should reveal — OpenDive verifies it and tells you if it misses. " +
+            "If MEMORY warns of a failed expectation, choose a different approach instead of repeating it. " +
+            "If the control is not visible, scroll or wait_for instead of guessing. " +
+            "If the goal is already achieved on this screen, reply done.\\n" +
+            "Legacy single-action replies ({\\"action\\":\\"tap\\",...} with no actions array) are also accepted."
     }
 }

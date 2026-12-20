@@ -269,4 +269,12 @@ object RulePlanner {
 interface Planner {
     val name: String
     fun decide(goal: String, snap: ScreenSnapshot, history: List<Step>): Action?
+
+    /**
+     * Plan-protocol reply (v0.5): a short sequence of actions from one
+     * decision, with the planner's stated expectation for after it runs.
+     * Default: wrap the single [decide] action.
+     */
+    fun decidePlan(goal: String, snap: ScreenSnapshot, history: List<Step>): PlanReply =
+        PlanReply(listOfNotNull(decide(goal, snap, history)))
 }

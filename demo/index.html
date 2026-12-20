@@ -264,7 +264,7 @@ const driver = {
   },
   async perform(action) {
     const snap = this.snapshot();
-    if (action.kind === "TAP" || action.kind === "TAP_XY") {
+    if (action.kind === "TAP" || action.kind === "TAP_XY" || action.kind === "LONG_PRESS") {
       const node = action.kind === "TAP_XY"
         ? { x: action.x, y: action.y }
         : P.findNode(snap, action.target);
@@ -376,9 +376,9 @@ function log(line, cls) {
 async function modelDecide(goal, snap, history) {
   const base = $("apiurl").value.trim().replace(/\/+$/, "");
   const url = base.endsWith("/v1") ? base + "/chat/completions" : base + "/v1/chat/completions";
-  const hist = history.slice(-6).map((h) => "- " + P.describe(h.action)).join("\n");
-  const user = "GOAL: " + goal + "\n\n" + (hist ? "ALREADY DONE:\n" + hist + "\n\n" : "") +
-    "CURRENT SCREEN:\n" + P.promptText(snap) + "\nReply with ONE JSON action object only.";
+  const hist = history.slice(-8).map((h) => "- " + P.describe(h.action) + (h.note ? "  [" + h.note + "]" : "")).join("\n");
+  const user = "GOAL: " + goal + "\n\n" + (hist ? "MEMORY:\n" + hist + "\n\n" : "") +
+    "CURRENT SCREEN:\n" + P.promptText(snap) + "\nReply with ONE plan JSON object only.";
   const headers = { "Content-Type": "application/json" };
   const key = $("apikey").value.trim();
   if (key) headers.Authorization = "Bearer " + key;
@@ -388,7 +388,7 @@ async function modelDecide(goal, snap, history) {
     const r = await fetch(url, {
       method: "POST", headers, signal: ctrl.signal,
       body: JSON.stringify({
-        model: $("apimodel").value.trim(), temperature: 0, max_tokens: 220,
+        model: $("apimodel").value.trim(), temperature: 0, max_tokens: 400,
         messages: [{ role: "system", content: P.SYSTEM_PROMPT }, { role: "user", content: user }],
       }),
     });
@@ -396,9 +396,11 @@ async function modelDecide(goal, snap, history) {
     const data = await r.json();
     const raw = data && data.choices && data.choices[0] && data.choices[0].message.content;
     if (!raw) { log("Model returned no content", "err"); return null; }
-    const action = P.parseAction(raw);
-    if (!action) log("Model reply not a valid action: " + String(raw).slice(0, 120), "err");
-    return action;
+    const plan = P.parsePlan(raw);
+    if (!plan.actions.length) { log("Model reply not a valid plan: " + String(raw).slice(0, 120), "err"); return null; }
+    if (plan.think) log("model think: " + plan.think, "dim");
+    plan.actions = plan.actions.map((a) => P.resolveIndex(a, snap));
+    return plan;
   } catch (e) {
     log("Model call failed (" + e.message + "). Is the server running and reachable from this page?", "err");
     return null;
@@ -411,26 +413,38 @@ async function runAgent() {
   cancelled = false;
   $("go").disabled = true;
   const history = [];
-  let stagnant = 0, lastSig = null;
+  let stagnant = 0, lastSig = null, backOuts = 0, actionsDone = 0;
   const RISKY = ["buy now", "purchase", "subscribe", "transfer", "send money", "checkout", "check out", " pay "];
   log("── Goal: " + goal);
 
-  for (let step = 1; step <= 12; step++) {
+  async function backedOut(reason, fromSig) {
+    backOuts++;
+    log("  ↩ backing out (" + reason + ")");
+    await driver.perform({ kind: "BACK" });
+    history.push({ action: { kind: "BACK" }, screen: "", note: "backed out: " + reason });
+    actionsDone++;
+    await sleep(120);
+    render();
+    stagnant = 0; lastSig = null;
+  }
+  const sigOf = (snap) => snap.packageName + "|" + snap.nodes.map(P.labelOf).filter(Boolean).slice(0, 25).join(",");
+  const hasLabel = (snap, t) => snap.nodes.some((n) => P.labelOf(n).toLowerCase().includes(String(t).toLowerCase()));
+
+  while (actionsDone < 12) {
     if (cancelled) { log("Stopped by you.", "err"); break; }
     if (P.isStopCommand(goal)) { log("Stop word heard.", "err"); break; }
     const snap = driver.snapshot();
-    const sig = snap.packageName + "|" + snap.nodes.map(P.labelOf).filter(Boolean).slice(0, 25).join(",");
+    const sig = sigOf(snap);
     if (sig === lastSig) stagnant++; else stagnant = 0;
     lastSig = sig;
+    if (stagnant >= 2 && backOuts < 2) { await backedOut("screen unchanged", sig); continue; }
     if (stagnant >= 3) { log("Stopped: screen not changing.", "err"); break; }
 
-    let action = P.ruleDecide(goal, snap, history);
-    let who = "rules (offline)";
-    if (!action && $("usemodel").checked) {
-      who = "model";
-      action = await modelDecide(goal, snap, history);
-    }
-    if (!action) {
+    let plan = null, who = "rules (offline)";
+    const ruleAction = P.ruleDecide(goal, snap, history);
+    if (ruleAction) plan = { actions: [ruleAction], think: "", expect: "" };
+    else if ($("usemodel").checked) { who = "model"; plan = await modelDecide(goal, snap, history); }
+    if (!plan || !plan.actions.length) {
       const last = history[history.length - 1];
       if (last && stagnant === 0 && !["WAIT", "NONE"].includes(last.action.kind)) {
         log("✓ Done: " + P.describe(last.action) + ".", "ok");
@@ -440,28 +454,59 @@ async function runAgent() {
       break;
     }
 
-    if (action.kind === "TAP") {
-      const t = action.target.toLowerCase();
-      if (RISKY.some((r) => t.includes(r)) || t === "pay" || t.startsWith("pay ")) {
-        log('Safety stop: I will not tap "' + action.target + '" automatically.', "err");
-        break;
+    let stopAll = false, doneAll = false;
+    for (let ai = 0; ai < plan.actions.length && actionsDone < 12; ai++) {
+      if (cancelled) { stopAll = true; break; }
+      const action = plan.actions[ai];
+      if ((action.kind === "TAP" || action.kind === "LONG_PRESS")) {
+        const t = action.target.toLowerCase();
+        if (RISKY.some((r) => t.includes(r)) || t === "pay" || t.startsWith("pay ")) {
+          log('Safety stop: I will not tap "' + action.target + '" automatically.', "err");
+          stopAll = true; break;
+        }
+      }
+      actionsDone++;
+      log("[" + actionsDone + "] (" + who + ") " + P.describe(action));
+      history.push({ action, screen: snap.packageName, note: ai === 0 ? (plan.think || "") : "" });
+
+      if (action.kind === "DONE") { log("✓ " + (action.answer || "Done."), "ok"); doneAll = true; break; }
+      if (action.kind === "STOP") { log("Stopped: " + action.reason, "err"); stopAll = true; break; }
+      if (action.kind === "OPEN_APP") {
+        if (!driver.openApp(action.target)) { log('No app matching "' + action.target + '".', "err"); stopAll = true; break; }
+        await sleep(150);
+        continue;
+      }
+      if (action.kind === "WAIT_FOR") {
+        const timeout = action.ms > 0 ? action.ms : 3000;
+        let waited = 0, ok = false;
+        while (waited < timeout && !cancelled) {
+          if (hasLabel(driver.snapshot(), action.target)) { ok = true; break; }
+          await sleep(100); waited += 100;
+        }
+        log(ok ? '  ✓ wait_for satisfied: "' + action.target + '"' : '  … wait_for timed out: "' + action.target + '" (continuing)', ok ? "ok" : "dim");
+        continue;
+      }
+      await driver.perform(action);
+      await sleep(action.kind === "TYPE_AND_SEARCH" ? 200 : 80);
+      render();
+    }
+    if (stopAll || doneAll) break;
+    if (actionsDone >= 12) { log("Stopped after 12 actions.", "err"); break; }
+
+    // Self-verification of the plan's expectation.
+    if (plan.expect) {
+      const after = driver.snapshot();
+      if (hasLabel(after, plan.expect)) {
+        log('  ✓ expect "' + plan.expect + '" visible', "ok");
+      } else {
+        const msg = "expected '" + plan.expect + "' — not seen";
+        const last = history[history.length - 1];
+        if (last) last.note = [last.note, msg].filter(Boolean).join("; ");
+        log("  ⚠ " + msg, "err");
+        if (sigOf(after) === sig && backOuts < 2) await backedOut(msg, sig);
       }
     }
-
-    log("[" + step + "] (" + who + ") " + P.describe(action));
-    history.push({ action, screen: snap.packageName });
-
-    if (action.kind === "DONE") { log("✓ " + (action.answer || "Done."), "ok"); break; }
-    if (action.kind === "STOP") { log("Stopped: " + action.reason, "err"); break; }
-    if (action.kind === "OPEN_APP") {
-      if (!driver.openApp(action.target)) { log('No app matching "' + action.target + '".', "err"); break; }
-      await sleep(150);
-      continue;
-    }
-    await driver.perform(action);
-    await sleep(action.kind === "TYPE_AND_SEARCH" ? 200 : 80);
-    render();
-    if (step === 12) log("Stopped after 12 steps.", "err");
+    if (cancelled) { log("Stopped by you.", "err"); break; }
   }
   $("go").disabled = false;
 }

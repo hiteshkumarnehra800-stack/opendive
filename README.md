@@ -17,6 +17,14 @@ OpenDive is the free, open-source, phone-first version:
 - **Private by design** — the agent reads the accessibility tree (labels + coordinates), not screenshots shipped to a server. Nothing leaves your devices unless you point it at a cloud endpoint yourself.
 - **Safe** — it refuses to tap payment controls (`Pay`, `Buy now`, `Subscribe`, `Transfer`…), caps steps, detects stuck loops, and the red pearl stop always wins.
 
+### What's new in v0.5 — plan protocol (better than Skydive)
+
+- **Plan replies, not single taps** — the model returns one plan object (`think` → up to 4 predictable `actions` → `expect`) executed back-to-back from a single round-trip, so a typical "tap Timer → type 05:00 → tap Start" costs **one** model call instead of three. Fewer calls = less waiting, and old single-action replies still work.
+- **Self-verification** — after each plan the engine checks the model's stated `expect` label is really on screen. Misses are logged, written into screen memory, and fed back to the model so it doesn't repeat them.
+- **Smart back-out (undo)** — if a plan missed *and* the screen didn't change, or the screen stagnates, OpenDive presses BACK (max twice per run) and replans from the previous screen instead of giving up.
+- **Index grounding** — nodes in the snapshot are numbered; the model can reply `{"action":"tap","index":N}` for an unambiguous target instead of guessing labels.
+- **`wait_for` + `long_press`** actions, streaming early-return now understands plan objects, and a **screen memory** summary (apps visited, failures, back-outs) in every prompt.
+
 ### What's new in v0.4 — bring your own API key
 
 - **Provider manager in the app** — tap a provider to load its saved Base URL / Model / API key; each provider keeps its own, so you can switch between e.g. Arena, OpenAI, Claude and your PC's Ollama without retyping keys. Keys are stored Keystore-encrypted on-device only.

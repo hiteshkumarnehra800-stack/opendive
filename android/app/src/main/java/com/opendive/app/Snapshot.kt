@@ -58,6 +58,15 @@ data class ScreenSnapshot(
     fun focusedEditable(): UiNode? = nodes.firstOrNull { it.editable && it.focused }
         ?: editableNodes().firstOrNull()
 
+    /** Lenient visibility check (plan-expectation verification, wait_for). */
+    fun containsLabel(text: String): Boolean {
+        val q = text.trim().lowercase()
+        if (q.isEmpty()) return true
+        return nodes.any { n ->
+            n.label().lowercase().contains(q) || n.className.lowercase().contains(q)
+        }
+    }
+
     /**
      * Fuzzy-find the best node for [query].
      *

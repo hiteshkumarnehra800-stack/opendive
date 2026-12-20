@@ -16,11 +16,14 @@ data class Action(
     val ms: Long = 700,
     val direction: String = "down",
     val answer: String = "",
-    val reason: String = ""
+    val reason: String = "",
+    /** Node-index grounding (v0.5): tap the Nth node of the prompt snapshot. */
+    val index: Int = -1
 ) {
     enum class Kind {
         TAP, TAP_XY, TYPE, TYPE_AND_SEARCH, OPEN_APP,
-        SCROLL, SWIPE, BACK, HOME, WAIT, EXPAND_QUICK_SETTINGS, DONE, STOP, NONE
+        SCROLL, SWIPE, BACK, HOME, WAIT, WAIT_FOR, LONG_PRESS,
+        EXPAND_QUICK_SETTINGS, DONE, STOP, NONE
     }
 
     fun describe(): String = when (kind) {
@@ -34,6 +37,8 @@ data class Action(
         Kind.BACK -> "back"
         Kind.HOME -> "home"
         Kind.WAIT -> "wait ${ms}ms"
+        Kind.WAIT_FOR -> "wait for \"$target\""
+        Kind.LONG_PRESS -> "long-press \"$target\""
         Kind.EXPAND_QUICK_SETTINGS -> "open quick settings"
         Kind.DONE -> "done: $answer"
         Kind.STOP -> "stop: $reason"
@@ -156,9 +161,17 @@ object ActionParser {
         return when (kindRaw) {
             "tap", "click", "press", "select" -> {
                 val t = str("target").ifBlank { str("text") }
-                if (t.isBlank() && num("x") == 0 && num("y") == 0) null
-                else if (t.isNotBlank()) Action(Action.Kind.TAP, target = t)
+                val idx = if (m.containsKey("index")) num("index") else -1
+                if (t.isNotBlank()) Action(Action.Kind.TAP, target = t, index = idx)
+                else if (idx >= 0) Action(Action.Kind.TAP, index = idx) // resolved against the snapshot by the planner
+                else if (num("x") == 0 && num("y") == 0) null
                 else Action(Action.Kind.TAP_XY, x = num("x"), y = num("y"))
+            }
+            "long_press", "longpress", "hold" -> {
+                val t = str("target").ifBlank { str("text") }
+                val idx = if (m.containsKey("index")) num("index") else -1
+                if (t.isNotBlank() || idx >= 0) Action(Action.Kind.LONG_PRESS, target = t, index = idx)
+                else Action(Action.Kind.LONG_PRESS, x = num("x"), y = num("y"))
             }
             "tap_xy", "tap_at" -> Action(Action.Kind.TAP_XY, x = num("x"), y = num("y"))
             "type", "type_text", "set_text" ->
@@ -172,10 +185,85 @@ object ActionParser {
             "back" -> Action(Action.Kind.BACK)
             "home" -> Action(Action.Kind.HOME)
             "wait" -> Action(Action.Kind.WAIT, ms = num("ms").toLong().coerceIn(100, 5000).let { if (it == 0L) 800 else it })
+            "wait_for", "wait_until", "wait_for_text" ->
+                Action(Action.Kind.WAIT_FOR, target = str("text").ifBlank { str("target") },
+                    ms = num("ms").toLong().coerceIn(0, 10000))
             "expand_quick_settings", "quick_settings", "open_quick_settings" -> Action(Action.Kind.EXPAND_QUICK_SETTINGS)
             "done", "answer", "finish" -> Action(Action.Kind.DONE, answer = str("answer").ifBlank { str("text").ifBlank { str("target") } })
             "stop", "give_up", "cannot" -> Action(Action.Kind.STOP, reason = str("reason").ifBlank { str("answer").ifBlank { "model stopped" } })
             else -> null
         }
     }
+
+    /**
+     * Parse a plan reply: `{"think": "...", "expect": "...", "actions": [{...}, ...]}`.
+     * Falls back to a single flat action object (pre-v0.5 format), still
+     * harvesting think/expect when present. At most 6 actions per plan.
+     */
+    fun parsePlan(raw: String): PlanReply {
+        val think = extractStringField(raw, "think")
+        val expect = extractStringField(raw, "expect")
+        val arrStart = raw.indexOf("\"actions\"")
+        if (arrStart >= 0) {
+            val bracket = raw.indexOf('[', arrStart)
+            if (bracket >= 0) {
+                val actions = mutableListOf<Action>()
+                var i = bracket + 1
+                while (i < raw.length && actions.size < 6) {
+                    val objStart = raw.indexOf('{', i)
+                    if (objStart < 0) break
+                    val obj = MiniJson.extractObject(raw.substring(objStart)) ?: break
+                    parse(obj)?.let { actions.add(it) }
+                    i = objStart + obj.length
+                    val close = raw.indexOf(']', i)
+                    val nextObj = raw.indexOf('{', i)
+                    if (close >= 0 && (nextObj < 0 || close < nextObj)) break
+                }
+                if (actions.isNotEmpty()) return PlanReply(actions, think, expect)
+            }
+        }
+        val single = parse(raw) ?: return PlanReply(emptyList(), think, expect)
+        return PlanReply(listOf(single), think, expect)
+    }
+
+    /** Extract a `"field": "value"` string from raw JSON-ish text (escape-aware). */
+    private fun extractStringField(src: String, field: String): String {
+        val key = "\"" + field + "\""
+        val k = src.indexOf(key)
+        if (k < 0) return ""
+        val colon = src.indexOf(':', k + key.length)
+        if (colon < 0) return ""
+        var i = colon + 1
+        while (i < src.length && src[i].isWhitespace()) i++
+        if (i >= src.length || src[i] != '"') return ""
+        i++
+        val sb = StringBuilder()
+        while (i < src.length) {
+            when (val c = src[i++]) {
+                '"' -> return sb.toString().trim()
+                '\\' -> if (i < src.length) {
+                    sb.append(when (val e = src[i++]) {
+                        'n' -> '\n'; 't' -> '\t'; 'r' -> '\r'; else -> e
+                    })
+                }
+                else -> sb.append(c)
+            }
+        }
+        return ""
+    }
+}
+
+/**
+ * A model's full reply (v0.5 plan protocol): a short *sequence* of actions
+ * executed from one round-trip, the model's one-line reasoning, and the
+ * label it expects to see afterwards — the engine verifies that expectation
+ * and backs out if the plan clearly missed. Single-action legacy replies
+ * parse into a one-element plan.
+ */
+data class PlanReply(
+    val actions: List<Action> = emptyList(),
+    val think: String = "",
+    val expect: String = ""
+) {
+    val isEmpty: Boolean get() = actions.isEmpty()
 }
