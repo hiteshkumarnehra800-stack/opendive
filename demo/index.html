@@ -99,6 +99,7 @@
       <label>API key (only if your server needs one)</label>
       <input type="password" id="apikey" placeholder="(usually empty for local models)">
       <label><input type="checkbox" id="usemodel" checked> Use model planner when rules don't know</label>
+      <label><input type="checkbox" id="midcmd" checked> Start mid-command ⚡ (hands-free start + barge-in redirect, Skydive-style)</label>
       <div class="row">
         <button id="testapi" class="secondary">Test API connection</button>
         <button id="findmodels" class="secondary">Find models</button>
@@ -415,12 +416,21 @@ async function modelDecide(goal, snap, history) {
   } finally { clearTimeout(timer); }
 }
 
+let agentRunning = false;
+let pendingGoal = null;
 async function runAgent() {
-  const goal = $("goal").value.trim();
+  let goal = $("goal").value.trim();
   if (!goal) return;
+  if (agentRunning) { // barge-in redirect: interrupt + queue new goal
+    pendingGoal = goal; cancelled = true;
+    log("↪ Redirecting mid-task to: " + goal);
+    return;
+  }
+  agentRunning = true;
   cancelled = false;
-  $("go").disabled = true;
-  const history = [];
+  $("go").textContent = "↪ Redirect"; // stays enabled during a run
+  let history = [];
+  while (true) {
   let stagnant = 0, lastSig = null, backOuts = 0, actionsDone = 0;
   const RISKY = ["buy now", "purchase", "subscribe", "transfer", "send money", "checkout", "check out", " pay "];
   log("── Goal: " + goal);
@@ -516,7 +526,17 @@ async function runAgent() {
     }
     if (cancelled) { log("Stopped by you.", "err"); break; }
   }
-  $("go").disabled = false;
+  if (pendingGoal) {
+    const next = pendingGoal; pendingGoal = null; cancelled = false;
+    history = [{ action: { kind: "WAIT" }, screen: "", note: "previous task '" + goal + "' interrupted mid-way; user redirected — pursue the NEW goal from the current screen" }];
+    goal = next;
+    log("↪ New task (mid-command redirect): " + next);
+    continue;
+  }
+  break;
+  }
+  agentRunning = false;
+  $("go").textContent = "▶ Go";
 }
 
 /* ------------------------------------------------ wiring ---------- */
@@ -539,14 +559,34 @@ EXAMPLES.forEach((ex) => {
 });
 
 $("go").onclick = runAgent;
-$("stop").onclick = () => { cancelled = true; log("Stop pressed.", "err"); };
+$("stop").onclick = () => { pendingGoal = null; cancelled = true; log("Stop pressed.", "err"); };
 $("reset").onclick = () => { driver.reset(); log("Phone reset.", "dim"); };
 $("speak").onclick = () => {
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Rec) { log("Speech recognition isn't available in this browser — type the goal.", "err"); return; }
   const r = new Rec();
   r.lang = navigator.language || "en";
-  r.onresult = (e) => { $("goal").value = e.results[0][0].transcript; };
+  r.interimResults = true; // live partials -> mid-command start
+  let debounce = null;
+  r.onresult = (e) => {
+    const res = e.results[e.results.length - 1];
+    const t = res[0].transcript;
+    $("goal").value = t;
+    if (!$("midcmd").checked) return;
+    clearTimeout(debounce);
+    if (!res.isFinal) {
+      // Start as soon as speech pauses with a command formed — don't wait
+      // for the utterance to end (Skydive-style mid-command start).
+      debounce = setTimeout(() => {
+        if (t.trim().split(/\s+/).filter((w) => w.length > 1).length >= 2) {
+          log("⚡ mid-command start: " + t.trim());
+          runAgent();
+        }
+      }, 800);
+    } else {
+      runAgent(); // final transcript: start hands-free (or barge-in redirect)
+    }
+  };
   r.onerror = () => log("Couldn't hear that — try typing.", "err");
   r.start();
 };

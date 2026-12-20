@@ -17,6 +17,12 @@ OpenDive is the free, open-source, phone-first version:
 - **Private by design** — the agent reads the accessibility tree (labels + coordinates), not screenshots shipped to a server. Nothing leaves your devices unless you point it at a cloud endpoint yourself.
 - **Safe** — it refuses to tap payment controls (`Pay`, `Buy now`, `Subscribe`, `Transfer`…), caps steps, detects stuck loops, and the red pearl stop always wins.
 
+### What's new in v0.7 — text-first like Skydive + mid-command start
+
+- **No images needed** — Skydive runs on the screen's text/UI tree, and so does OpenDive (screenshots remain an optional extra for vision models, off by default). The text snapshot is now **prioritised**: when a screen has more controls than fit the prompt budget, editable/clickable controls win the slots (indices stay exact for index-grounding), decorative nodes are dropped, and the focused field is marked.
+- **Mid-command start ⚡** — speak and OpenDive begins as soon as your speech pauses with a command formed (~800ms debounce on live partial transcripts), or immediately on the final transcript — no tapping Go while Skydive is already moving. Toggleable in the app.
+- **Barge-in redirect** — while a task is running, just speak/type a new goal and tap Go (the button becomes **↪ Redirect**): the current task stops at its next checkpoint and the new goal continues from the *current* screen, with a memory note about the interrupted task so the model doesn't undo your progress. ■ Stop also clears any queued redirect.
+
 ### What's new in v0.6 — smoother & faster
 
 - **Buttery pearl cursor** — the glide now uses ease-in-out cubic motion with distance-scaled duration (85–230ms: short hops are instant, long glides stay graceful) plus a small arrival pulse, replacing the fixed-duration linear slide.

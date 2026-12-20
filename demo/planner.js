@@ -43,17 +43,26 @@
 
   function promptText(snap, maxNodes) {
     maxNodes = maxNodes || 60;
+    // v0.7 text-first: interactive nodes win the budget, indices stay original.
+    const rank = (n) => (n.editable ? 4 : 0) + (n.clickable ? 2 : 0) + (labelOf(n) ? 1 : 0);
+    const interesting = snap.nodes.map((n, i) => i).filter((i) => rank(snap.nodes[i]) > 0);
+    const shown = interesting.slice().sort((a, b) => rank(snap.nodes[b]) - rank(snap.nodes[a]))
+      .slice(0, maxNodes).sort((a, b) => a - b);
     let out = "app=" + (snap.packageName || "?") +
       " screen=" + (snap.screenWidth || 1080) + "x" + (snap.screenHeight || 1920) + "\n";
-    snap.nodes.slice(0, maxNodes).forEach((n, i) => {
+    shown.forEach((i) => {
+      const n = snap.nodes[i];
       out += i + ': "' + labelOf(n).slice(0, 60) + '"';
       const cls = (n.className || "").split(".").pop();
       if (cls) out += " [" + cls + "]";
       if (n.clickable) out += " tap";
       if (n.editable) out += " type";
       if (n.scrollable) out += " scroll";
+      if (n.focused) out += " *focused";
       out += " @(" + (n.x || 0) + "," + (n.y || 0) + ")\n";
     });
+    if (interesting.length > maxNodes) out += "... " + (interesting.length - maxNodes) + " more interactive nodes\n";
+    else if (snap.nodes.length > shown.length) out += "(+" + (snap.nodes.length - shown.length) + " decorative nodes omitted)\n";
     return out;
   }
 

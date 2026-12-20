@@ -47,9 +47,15 @@ class AgentEngine(
     fun run(
         goal: String,
         maxSteps: Int = 12,
+        /**
+         * Seed memory from an interrupted previous task (v0.7 mid-task
+         * redirect): planners see these steps/notes, but they don't eat
+         * into this run's action budget.
+         */
+        initialHistory: List<Step> = emptyList(),
         isCancelled: () -> Boolean = { false }
     ): AgentResult {
-        val history = mutableListOf<Step>()
+        val history = initialHistory.toMutableList()
         var stagnant = 0
         var lastSig: String? = null
         var backOuts = 0

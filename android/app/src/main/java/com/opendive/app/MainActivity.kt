@@ -36,6 +36,9 @@ class MainActivity : Activity() {
     private lateinit var keyInput: EditText
     private lateinit var useModelCheck: CheckBox
     private lateinit var attachCheck: CheckBox
+    private lateinit var midCheck: CheckBox
+    private var partialDebounce: Runnable? = null
+    private val voiceHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private lateinit var logView: TextView
     private lateinit var statusView: TextView
     private lateinit var goButton: Button
@@ -82,7 +85,7 @@ class MainActivity : Activity() {
         }
         stopButton = Button(this).apply {
             text = "■  Stop"
-            setOnClickListener { AgentBus.cancelRequested = true; appendLog("Stop requested.") }
+            setOnClickListener { AgentBus.pendingGoal = null; AgentBus.cancelRequested = true; appendLog("Stop requested.") }
         }
         rowBtns.addView(goButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         rowBtns.addView(stopButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -104,6 +107,11 @@ class MainActivity : Activity() {
             isChecked = settings.attachScreenshot
         }
         root.addView(attachCheck)
+        midCheck = CheckBox(this).apply {
+            text = "Start mid-command ⚡ — begin as soon as speech sounds complete; a new command redirects a running task (Skydive-style)"
+            isChecked = settings.startOnPartial
+        }
+        root.addView(midCheck)
 
         root.addView(TextView(this).apply {
             text = "Provider — tap to load its saved base URL / model / key:"; textSize = 13f
@@ -208,12 +216,40 @@ class MainActivity : Activity() {
         settings.apiKey = keyInput.text.toString().trim()
         settings.useModel = useModelCheck.isChecked
         settings.attachScreenshot = attachCheck.isChecked
+        settings.startOnPartial = midCheck.isChecked
     }
 
     private fun appendLog(line: String) {
         logView.append("$line\n")
         val scroller = logView.parent as? ScrollView
         scroller?.post { scroller.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun cancelPartialDebounce() {
+        partialDebounce?.let { voiceHandler.removeCallbacks(it) }
+        partialDebounce = null
+    }
+
+    /**
+     * Mid-command start (v0.7): partial transcripts update live, and when
+     * speech pauses ~800ms with a multi-word command formed, the task
+     * starts immediately — no waiting for the utterance to end or a Go tap.
+     * While a task is running this becomes a barge-in redirect instead.
+     */
+    private fun onSpeechPartial(t: String) {
+        goalInput.setText(t)
+        if (!midCheck.isChecked) return
+        cancelPartialDebounce()
+        val r = Runnable {
+            val text = goalInput.text.toString().trim()
+            val words = text.split(Regex("\\s+")).filter { it.length > 1 }
+            if (words.size >= 2) {
+                appendLog("⚡ mid-command start: $text")
+                runAgent()
+            }
+        }
+        partialDebounce = r
+        voiceHandler.postDelayed(r, 800)
     }
 
     /**
@@ -239,12 +275,16 @@ class MainActivity : Activity() {
                 }
                 override fun onResults(results: Bundle?) {
                     val t = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    if (!t.isNullOrBlank()) { goalInput.setText(t); appendLog("Heard: $t") }
+                    cancelPartialDebounce()
+                    if (!t.isNullOrBlank()) {
+                        goalInput.setText(t); appendLog("Heard: $t")
+                        if (midCheck.isChecked) runAgent() // hands-free start (or barge-in redirect)
+                    }
                     sr.destroy(); if (recognizer === sr) recognizer = null
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
                     val t = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    if (!t.isNullOrBlank()) goalInput.setText(t) // live transcript
+                    if (!t.isNullOrBlank()) onSpeechPartial(t) // live transcript + mid-command start
                 }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
@@ -274,6 +314,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        cancelPartialDebounce()
         recognizer?.destroy()
         recognizer = null
         super.onDestroy()
@@ -407,10 +448,21 @@ class MainActivity : Activity() {
         saveSettings()
         val goal = goalInput.text.toString().trim()
         if (goal.isEmpty()) { appendLog("Type or speak a goal first."); return }
-        if (RulePlanner.isStopCommand(goal)) { AgentBus.cancelRequested = true; return }
+        if (RulePlanner.isStopCommand(goal)) {
+            AgentBus.pendingGoal = null; AgentBus.cancelRequested = true
+            appendLog("Stop requested."); return
+        }
+        if (AgentBus.running) {
+            // Mid-task redirect (barge-in): interrupt now, queue the new
+            // goal — the run loop picks it up from the current screen.
+            AgentBus.pendingGoal = goal
+            AgentBus.cancelRequested = true
+            appendLog("↪ Redirecting mid-task to: $goal")
+            return
+        }
         val driver = DiveAccessibilityService.instance
         if (driver == null) {
-            appendLog("Accessibility service is not on yet — tap “1 · Enable OpenDive Accessibility”, turn on OpenDive, then Go.")
+            appendLog("Accessibility service is not on yet — tap \u201c1 · Enable OpenDive Accessibility\u201d, turn on OpenDive, then Go.")
             startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))
             return
         }
@@ -424,16 +476,33 @@ class MainActivity : Activity() {
             })
         }
         AgentBus.cancelRequested = false
+        AgentBus.pendingGoal = null
         AgentBus.running = true
-        goButton.isEnabled = false
+        goButton.text = "↪ Redirect" // stays enabled: tap Go again mid-run to redirect
         appendLog("── run: $goal")
         Thread {
             val engine = AgentEngine(driver, planners, log = { line -> AgentBus.log(line) })
-            val result = engine.run(goal, settings.maxSteps) { AgentBus.cancelRequested }
+            var currentGoal = goal
+            var seed: List<Step> = emptyList()
+            var finalResult: AgentResult? = null
+            while (true) {
+                val result = engine.run(currentGoal, settings.maxSteps,
+                    isCancelled = { AgentBus.cancelRequested }, initialHistory = seed)
+                val next = AgentBus.pendingGoal
+                if (next.isNullOrBlank()) { finalResult = result; break }
+                // Redirect queued: hand off from this screen, memory note included.
+                AgentBus.pendingGoal = null
+                AgentBus.cancelRequested = false
+                seed = listOf(Step(Action(Action.Kind.WAIT, ms = 0), "", "",
+                    "previous task '$currentGoal' interrupted mid-way (${result.answer.take(80)}); user redirected — pursue the NEW goal from the current screen"))
+                currentGoal = next
+                runOnUiThread { appendLog("↪ New task (mid-command redirect): $next") }
+            }
             AgentBus.running = false
+            val fin = finalResult
             runOnUiThread {
-                goButton.isEnabled = true
-                appendLog(if (result.success) "✓ Done: ${result.answer}" else "Stopped: ${result.answer}")
+                goButton.text = "▶  Go"
+                if (fin != null) appendLog(if (fin.success) "✓ Done: ${fin.answer}" else "Stopped: ${fin.answer}")
                 refreshStatus()
             }
         }.start()

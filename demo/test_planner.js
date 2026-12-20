@@ -169,4 +169,17 @@ check("v0.5 index tap resolves to node label", () => {
   assert.strictEqual(lp.kind, "LONG_PRESS");
 });
 
+
+check("v0.7 promptText prioritises interactive nodes, keeps indices", () => {
+  const nodes = [];
+  for (let i = 0; i < 90; i++) nodes.push({ text: "Filler" + i, x: i, y: 0 });
+  nodes.push({ text: "StartButton", x: 540, y: 900, clickable: true });
+  nodes.push({ text: "", x: 100, y: 200, editable: true, focused: true });
+  const t = P.promptText({ packageName: "com.example", screenWidth: 1080, screenHeight: 1920, nodes });
+  assert.ok(t.includes("90:"), "clickable 90 kept: " + t.slice(0, 200));
+  assert.ok(t.includes("StartButton"));
+  assert.ok(t.includes("*focused"));
+  assert.ok(t.includes("more interactive nodes"));
+});
+
 console.log(`\nAll ${passed} planner checks passed.`);
