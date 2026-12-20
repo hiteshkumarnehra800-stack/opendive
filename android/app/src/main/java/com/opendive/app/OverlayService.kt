@@ -4,15 +4,20 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.MotionEvent
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.view.animation.LinearInterpolator
@@ -60,6 +65,12 @@ class OverlayService : Service() {
     private var cursorDot: TextView? = null
     private var queueChip: TextView? = null
     private var chipExpanded = false
+    private var panel: LinearLayout? = null
+    private var panelInput: EditText? = null
+    private var pauseBtn: TextView? = null
+    private var answerCard: TextView? = null
+    private var answerHide: Runnable? = null
+    private val overlayHandler = Handler(Looper.getMainLooper())
     private var cursorAnimator: ValueAnimator? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -128,8 +139,58 @@ class OverlayService : Service() {
         }
 
         pearl.setOnClickListener {
-            val v = statusText
-            v?.visibility = if (v?.visibility == TextView.VISIBLE) TextView.GONE else TextView.VISIBLE
+            setPanelOpen(panel?.visibility != View.VISIBLE)
+        }
+
+        // Command panel (v1.0): tap the pearl anywhere to tell OpenDive
+        // what to do without opening the app — Go (start/redirect),
+        // Queue (follow-up), Pause/Resume, Stop.
+        panelInput = EditText(this).apply {
+            hint = "Tell OpenDive what to do…"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.argb(170, 255, 255, 255))
+            textSize = 14f
+            maxLines = 2
+        }
+        pauseBtn = panelButton("⏸ Pause", Color.rgb(80, 76, 110)) { togglePause() }
+        panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = 28f
+                setColor(Color.argb(242, 20, 18, 40))
+                setStroke((2 * resources.displayMetrics.density).toInt(), Color.rgb(124, 92, 255))
+            }
+            setPadding(20, 16, 20, 16)
+            visibility = View.GONE
+            addView(panelInput)
+            addView(LinearLayout(this@OverlayService).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(panelButton("▶ Go", Color.rgb(124, 92, 255)) { submitPanel(false) })
+                addView(panelButton("＋ Queue", Color.rgb(52, 120, 200)) { submitPanel(true) })
+                addView(pauseBtn)
+                addView(panelButton("■ Stop", Color.rgb(200, 50, 64)) {
+                    AgentBus.pendingGoal = null
+                    AgentBus.clearQueuedGoals()
+                    AgentBus.cancelRequested = true
+                    AgentBus.paused = false
+                    refreshPauseBtn()
+                })
+            })
+        }
+
+        // Answer card (v1.0): shows the latest task answer over any app;
+        // tap to dismiss. The whole overlay window is draggable by the pearl.
+        answerCard = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            background = GradientDrawable().apply {
+                cornerRadius = 20f
+                setColor(Color.argb(240, 16, 48, 38))
+                setStroke((2 * resources.displayMetrics.density).toInt(), Color.rgb(64, 200, 140))
+            }
+            setPadding(24, 14, 24, 14)
+            visibility = View.GONE
+            setOnClickListener { hideAnswer() }
         }
 
         root = LinearLayout(this).apply {
@@ -141,6 +202,8 @@ class OverlayService : Service() {
             })
             addView(statusText)
             addView(queueChip)
+            addView(panel)
+            addView(answerCard)
         }
 
         params = WindowManager.LayoutParams(
@@ -236,8 +299,89 @@ class OverlayService : Service() {
         }
         AgentBus.statusListener = { line -> statusText?.post { statusText?.text = line } }
         AgentBus.queueListener = { queueChip?.post { refreshQueueChip() } }
+        AgentBus.answerListener = { text -> answerCard?.post { showAnswer(text) } }
         refreshQueueChip()
         statusText?.text = "OpenDive ready"
+    }
+
+    private fun panelButton(label: String, bg: Int, click: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                cornerRadius = 18f
+                setColor(bg)
+            }
+            setPadding(10, 12, 10, 12)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = (4 * resources.displayMetrics.density).toInt()
+            }
+            setOnClickListener { click() }
+        }
+
+    private fun setPanelOpen(open: Boolean) {
+        val p = panel ?: return
+        p.visibility = if (open) View.VISIBLE else View.GONE
+        statusText?.visibility = if (open) View.VISIBLE else View.GONE
+        val lp = params
+        if (lp != null && root != null) {
+            // Opening the panel needs a focusable window for the keyboard.
+            lp.flags = if (open)
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv() and lp.flags
+            else
+                lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            try { wm?.updateViewLayout(root, lp) } catch (e: Exception) { /* best effort */ }
+        }
+        try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            if (open) {
+                panelInput?.requestFocus()
+                imm.showSoftInput(panelInput, InputMethodManager.SHOW_IMPLICIT)
+            } else {
+                imm.hideSoftInputFromWindow(panelInput?.windowToken, 0)
+            }
+        } catch (e: Exception) { /* some OEMs won't show a keyboard over overlays */ }
+    }
+
+    private fun submitPanel(queue: Boolean) {
+        val text = panelInput?.text?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) return
+        panelInput?.text?.clear()
+        val listener = AgentBus.commandListener
+        if (listener == null) {
+            AgentBus.log("Open the OpenDive app once so Pip can take commands here.")
+            return
+        }
+        listener.invoke(text, queue)
+        setPanelOpen(false)
+    }
+
+    private fun togglePause() {
+        AgentBus.paused = !AgentBus.paused
+        refreshPauseBtn()
+        AgentBus.log(if (AgentBus.paused) "⏸ Paused." else "▶ Resumed.")
+    }
+
+    private fun refreshPauseBtn() {
+        pauseBtn?.text = if (AgentBus.paused) "▶ Resume" else "⏸ Pause"
+    }
+
+    private fun showAnswer(text: String) {
+        val card = answerCard ?: return
+        card.text = "✓ $text".take(240)
+        card.visibility = View.VISIBLE
+        answerHide?.let { overlayHandler.removeCallbacks(it) }
+        val r = Runnable { hideAnswer() }
+        answerHide = r
+        overlayHandler.postDelayed(r, 12_000)
+    }
+
+    private fun hideAnswer() {
+        answerCard?.visibility = View.GONE
+        answerHide?.let { overlayHandler.removeCallbacks(it) }
+        answerHide = null
     }
 
     private fun refreshQueueChip() {
@@ -256,6 +400,8 @@ class OverlayService : Service() {
         try { wm?.removeView(root) } catch (e: Exception) { /* already gone */ }
         try { wm?.removeView(cursorRoot) } catch (e: Exception) { /* already gone */ }
         cursorAnimator?.cancel()
+        AgentBus.answerListener = null
+        answerHide?.let { overlayHandler.removeCallbacks(it) }
         AgentBus.queueListener = null
         AgentBus.statusListener = null
         AgentBus.cursorListener = null

@@ -53,6 +53,10 @@ class AgentEngine(
          * into this run's action budget.
          */
         initialHistory: List<Step> = emptyList(),
+        /** Pause (v1.0): engine waits at checkpoints while true. */
+        isPaused: () -> Boolean = { false },
+        // NOTE: isCancelled stays LAST so trailing-lambda call sites
+        // (engine.run(goal, maxSteps) { ... }) keep binding to it.
         isCancelled: () -> Boolean = { false }
     ): AgentResult {
         val history = initialHistory.toMutableList()
@@ -76,7 +80,21 @@ class AgentEngine(
 
         fun cancelledResult() = AgentResult(false, "Stopped by you.", history, "cancelled")
 
+        var pauseAnnounced = false
+        fun awaitResume() {
+            while (!isCancelled() && isPaused()) {
+                if (!pauseAnnounced) {
+                    log("⏸ Paused — tap ▶ Resume on the pearl panel to continue.")
+                    pauseAnnounced = true
+                }
+                sleepMs(100)
+            }
+            pauseAnnounced = false
+        }
+
         while (actionsDone < maxSteps) {
+            if (isCancelled()) return cancelledResult()
+            awaitResume()
             if (isCancelled()) return cancelledResult()
             if (RulePlanner.isStopCommand(goal)) return AgentResult(false, "Stopped.", history, "stop-word")
 
@@ -120,6 +138,8 @@ class AgentEngine(
             var firstInPlan = true
             for (act in reply.actions) {
                 if (actionsDone >= maxSteps) break
+                if (isCancelled()) return cancelledResult()
+                awaitResume()
                 if (isCancelled()) return cancelledResult()
 
                 // Safety: never tap payment / money-moving controls automatically.

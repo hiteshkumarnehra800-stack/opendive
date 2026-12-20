@@ -30,19 +30,19 @@ Content-Type: application/json
 {
   "model": "arena-auto",
   "temperature": 0,
-  "max_tokens": 220,
+  "max_tokens": 400,
   "messages": [
-    {"role": "system", "content": "You are the brain of OpenDive… (one JSON action only)"},
+    {"role": "system", "content": "You are the brain of OpenDive… (one plan JSON object only)"},
     {"role": "user",   "content": "GOAL: …\nCURRENT SCREEN:\n<snapshot>"}
   ]
 }
 ```
 
-`max_tokens` is always set: Arena rejects unbounded requests with `422 billing_unbounded_request`, and OpenDive's replies are a single small JSON object anyway.
+`max_tokens` is always set (400 since v0.5 plan replies): Arena rejects unbounded requests with `422 billing_unbounded_request`, and OpenDive's plan replies are small bounded JSON.
 
 ### Which model?
 
-- **`arena-auto`** — Arena's router picks a model per request (responses report `"model": "arena-router"`). Easiest: works out of the box with router/promotional funds, and is a strong default for the “one JSON action” replies OpenDive needs. Arena notes it's tuned for coding tools; for phone control that has proven fine in practice, and the in-app rule engine still handles deterministic taps regardless.
+- **`arena-auto`** — Arena's router picks a model per request (responses report `"model": "arena-router"`). Easiest: works out of the box with router/promotional funds, and is a strong default for the plan-JSON replies OpenDive needs. Arena notes it's tuned for coding tools; for phone control that has proven fine in practice, and the in-app rule engine still handles deterministic taps regardless.
 - **A direct model id** (from **Find models**) — calls that exact model. Needs paid or promotional (all-models) funds. Pick a fast/cheap one from the list if you want predictable latency/cost behaviour.
 
 ## 3. Costs & limits (Arena's rules, briefly)

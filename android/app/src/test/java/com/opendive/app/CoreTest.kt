@@ -581,6 +581,43 @@ class CoreTest {
         }
     }
 
+    @Test(timeout = 15000) fun enginePausesAndResumes() {
+        // Pause releases after 5 engine sleeps: awaitResume must wait
+        // (announcing once), then the run proceeds normally.
+        var sleeps = 0
+        val logs = mutableListOf<String>()
+        val driver = FakeDriver(listOf(clockScreen()))
+        val planner = object : Planner {
+            override val name = "done-bot"
+            override fun decide(goal: String, snap: ScreenSnapshot, history: List<Step>): Action =
+                Action(Action.Kind.DONE, answer = "resumed and done")
+        }
+        val engine = AgentEngine(driver, listOf(planner), log = { logs.add(it) },
+            sleepMs = { sleeps++ })
+        val r = engine.run("pause test", maxSteps = 4,
+            isPaused = { sleeps < 5 })
+        assertTrue(r.success)
+        assertEquals("resumed and done", r.answer)
+        assertTrue("engine should have waited through the pause, sleeps=$sleeps", sleeps >= 5)
+        assertTrue("pause should be announced", logs.any { it.contains("Paused") })
+    }
+
+    @Test fun busListenersFire() {
+        var answers = 0
+        var commands = 0
+        AgentBus.answerListener = { answers++ }
+        AgentBus.commandListener = { _, _ -> commands++ }
+        try {
+            AgentBus.showAnswer("done thing")
+            AgentBus.commandListener?.invoke("open Clock", false)
+            assertEquals(1, answers)
+            assertEquals(1, commands)
+        } finally {
+            AgentBus.answerListener = null
+            AgentBus.commandListener = null
+        }
+    }
+
     @Test fun engineCancellation() {
         val driver = FakeDriver(listOf(clockScreen()))
         val engine = AgentEngine(driver, listOf(RulePlanner.asPlanner), sleepMs = {})

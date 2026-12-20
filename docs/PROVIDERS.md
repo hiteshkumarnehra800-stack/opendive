@@ -70,6 +70,16 @@ You don't have to type the perfect URL. Bare hosts get `https://` (public) or
 `/v1beta/openai` root is recognised and left alone. Pasting a full
 `.../chat/completions` URL also works — it's trimmed back to the root.
 
+## Commands from anywhere (v1.0)
+
+Every control surface — the in-app **Go/Queue**, the floating pearl's
+**command panel** (tap the pearl over any app), the **Quick Settings tile**,
+mid-command voice start, **↪ Redirect**, **＋ Queue** follow-ups, **⏸ Pause**
+and **Keep listening** sessions — uses whichever provider is active when a
+task *starts*. Queued follow-ups already in the run loop finish under the
+provider selected at run start; switching providers mid-queue takes effect
+from the next manually started task.
+
 ## Safety notes
 
 - Prefer HTTPS providers; a key sent over plain HTTP to the public internet
@@ -79,3 +89,6 @@ You don't have to type the perfect URL. Bare hosts get `https://` (public) or
   provider offers them, and revoke any key you ever paste into a chat or log.
 - **Rules-only mode** (untick *Use model planner*) needs no key and no
   network at all.
+- The pearl command panel and Quick Settings tile only *dispatch* goals —
+  they never store or transmit keys themselves; keys stay in the app's
+  Keystore-encrypted slots.

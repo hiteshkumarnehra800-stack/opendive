@@ -27,6 +27,9 @@ against the `expect` label afterwards. Models that only manage the older single-
 (`{"action":"tap",…}`) still work — it is treated as a one-action plan. Bigger cloud models
 (Arena router, GPT-4o-mini, Claude Haiku, Gemini Flash…) handle plans best; small local models
 can start with single actions and grow into plans as you tune the prompt/provider.
+The snapshot OpenDive sends is **text-first** (like Skydive): numbered nodes with
+interactive controls prioritised within the token budget, so text-only models
+never need a screenshot; vision models additionally get the optional JPEG.
 
 | Model id | Size (Q4) | RAM needed | Get it |
 |---|---|---|---|
@@ -109,4 +112,8 @@ paste their base URL, model id and your key. The app sends the key as a Bearer t
   the server is using the model’s *instruct* variant. The rule engine still covers deterministic taps meanwhile.
 - **Very slow on phone** → smaller quant (Q4), fewer threads contention, or move serving to the PC (Option A).
 - **“screen is not changing” stops** → the app tapped something that had no effect; that’s the loop guard working.
-  Rephrase the goal or scroll first.
+  Rephrase the goal or scroll first. (The agent also tries backing out twice before giving up.)
+- **Pearl panel keyboard doesn't appear** → some OEMs restrict focusable overlays;
+  command from the app screen or open OpenDive via the Quick Settings tile instead.
+- **Pause seems ignored for a few seconds** → pause applies between steps; a model
+  request already in flight finishes first, then the agent waits for Resume.

@@ -77,6 +77,16 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("start_on_partial", true)
         set(v) = prefs.edit().putBoolean("start_on_partial", v).apply()
 
+    /**
+     * Keep-listening session (v1.0, Freedive-inspired): after a task
+     * finishes, reopen the mic automatically for the next spoken goal.
+     * Off by default; never activates the mic on its own — you start it
+     * by speaking once, and ■ Stop ends the session.
+     */
+    var keepListening: Boolean
+        get() = prefs.getBoolean("keep_listening", false)
+        set(v) = prefs.edit().putBoolean("keep_listening", v).apply()
+
     /** Attach a JPEG screenshot to model requests (vision models only). */
     var attachScreenshot: Boolean
         get() = prefs.getBoolean("attach_screenshot", false)
@@ -226,6 +236,27 @@ object AgentBus {
     /** Glide the floating pearl cursor to a tap target (Skydive-style hint). */
     fun moveCursor(xPx: Int, yPx: Int) {
         cursorListener?.invoke(xPx, yPx)
+    }
+
+    /**
+     * Pause flag (v1.0): while true the engine waits at its next
+     * checkpoint (between steps/actions) instead of running ahead.
+     * Toggled from the pearl panel; cleared by Stop and by new runs.
+     */
+    @Volatile var paused: Boolean = false
+
+    /**
+     * Command panel dispatch (v1.0): the overlay panel posts
+     * (goal, queue) here; MainActivity registers the handler that
+     * feeds runAgent(). Null when the activity isn't alive.
+     */
+    var commandListener: ((goal: String, queue: Boolean) -> Unit)? = null
+
+    /** Answer-card listener: overlay shows the latest task answer. */
+    var answerListener: ((String) -> Unit)? = null
+
+    fun showAnswer(text: String) {
+        answerListener?.invoke(text)
     }
 
     /** Fired by the overlay when the pearl glide finishes (or is superseded). */

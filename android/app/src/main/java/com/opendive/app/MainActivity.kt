@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var useModelCheck: CheckBox
     private lateinit var attachCheck: CheckBox
     private lateinit var midCheck: CheckBox
+    private lateinit var keepListenCheck: CheckBox
     private var partialDebounce: Runnable? = null
     private val voiceHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private lateinit var logView: TextView
@@ -58,6 +59,13 @@ class MainActivity : Activity() {
             setPadding(pad, pad, pad, pad)
         }
         rootLayout = root
+
+        // Pearl command panel (v1.0): commands typed on the floating panel
+        // over any app land here and run exactly like the Go/Queue buttons.
+        AgentBus.commandListener = { goalText, queue ->
+            goalInput.setText(goalText)
+            runAgent(fromQueue = queue)
+        }
 
         root.addView(TextView(this).apply {
             text = "OpenDive — free Skydive-style phone agent"
@@ -86,7 +94,7 @@ class MainActivity : Activity() {
         }
         stopButton = Button(this).apply {
             text = "■  Stop"
-            setOnClickListener { AgentBus.pendingGoal = null; AgentBus.clearQueuedGoals(); AgentBus.cancelRequested = true; appendLog("Stop requested.") }
+            setOnClickListener { AgentBus.pendingGoal = null; AgentBus.clearQueuedGoals(); AgentBus.cancelRequested = true; AgentBus.paused = false; appendLog("Stop requested.") }
         }
         queueButton = Button(this).apply {
             text = "＋ Queue"
@@ -118,6 +126,11 @@ class MainActivity : Activity() {
             isChecked = settings.startOnPartial
         }
         root.addView(midCheck)
+        keepListenCheck = CheckBox(this).apply {
+            text = "Keep listening after a task 🎧 (hands-free session — relisten automatically; ■ Stop ends it)"
+            isChecked = settings.keepListening
+        }
+        root.addView(keepListenCheck)
 
         root.addView(TextView(this).apply {
             text = "Provider — tap to load its saved base URL / model / key:"; textSize = 13f
@@ -223,6 +236,7 @@ class MainActivity : Activity() {
         settings.useModel = useModelCheck.isChecked
         settings.attachScreenshot = attachCheck.isChecked
         settings.startOnPartial = midCheck.isChecked
+        settings.keepListening = keepListenCheck.isChecked
     }
 
     private fun appendLog(line: String) {
@@ -321,6 +335,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         cancelPartialDebounce()
+        AgentBus.commandListener = null
         recognizer?.destroy()
         recognizer = null
         super.onDestroy()
@@ -489,6 +504,7 @@ class MainActivity : Activity() {
             })
         }
         AgentBus.cancelRequested = false
+        AgentBus.paused = false
         AgentBus.pendingGoal = null
         AgentBus.running = true
         goButton.text = "↪ Redirect" // stays enabled: tap Go again mid-run to redirect
@@ -500,7 +516,9 @@ class MainActivity : Activity() {
             var finalResult: AgentResult? = null
             while (true) {
                 val result = engine.run(currentGoal, settings.maxSteps,
-                    isCancelled = { AgentBus.cancelRequested }, initialHistory = seed)
+                    initialHistory = seed,
+                    isCancelled = { AgentBus.cancelRequested },
+                    isPaused = { AgentBus.paused })
                 val redirect = AgentBus.pendingGoal?.takeIf { it.isNotBlank() }
                 val queued = if (redirect == null) AgentBus.pollQueuedGoal() else null
                 val next = redirect ?: queued
@@ -522,8 +540,17 @@ class MainActivity : Activity() {
             val fin = finalResult
             runOnUiThread {
                 goButton.text = "▶  Go"
-                if (fin != null) appendLog(if (fin.success) "✓ Done: ${fin.answer}" else "Stopped: ${fin.answer}")
-                refreshStatus()
+                if (fin != null) {
+                    appendLog(if (fin.success) "✓ Done: ${fin.answer}" else "Stopped: ${fin.answer}")
+                    if (fin.success) AgentBus.showAnswer(fin.answer)
+                    refreshStatus()
+                    // Keep-listening session: reopen the mic for the next
+                    // spoken goal unless the user stopped this run.
+                    if (settings.keepListening && fin.stoppedReason != "cancelled") {
+                        appendLog("🎧 Keep listening — say the next thing (or tap ■ Stop to end).")
+                        startVoice()
+                    }
+                }
             }
         }.start()
     }

@@ -23,8 +23,9 @@
   .node.app{cursor:pointer}
   .node.app .ico{width:58px;height:58px;border-radius:16px;background:linear-gradient(145deg,#3a3480,#241f52);display:flex;align-items:center;justify-content:center;font-size:26px;margin:0 auto 4px;border:1px solid var(--line)}
   .node.hit{outline:3px solid #ffd166;outline-offset:2px}
-  #pearl{position:absolute;width:26px;height:26px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#d9d2ff,#7c5cff 65%);transform:translate(-50%,-50%);transition:left .15s cubic-bezier(.45,0,.25,1),top .15s cubic-bezier(.45,0,.25,1);z-index:6;box-shadow:0 0 0 4px rgba(124,92,255,.25);pointer-events:none}
+  #pearl{position:absolute;width:26px;height:26px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#d9d2ff,#7c5cff 65%);transform:translate(-50%,-50%);transition:left .15s cubic-bezier(.45,0,.25,1),top .15s cubic-bezier(.45,0,.25,1);z-index:6;box-shadow:0 0 0 4px rgba(124,92,255,.25);pointer-events:auto;cursor:pointer}
   #pearl.pulse{animation:pulse .45s ease}
+  #anscard{position:absolute;left:8px;right:8px;bottom:10px;z-index:7;background:rgba(16,48,38,.95);color:#fff;font-size:12px;line-height:1.4;padding:9px 12px;border-radius:14px;border:1px solid #40c88c;display:none;cursor:pointer}
   #qchip{position:absolute;top:56px;right:8px;z-index:7;background:rgba(92,70,200,.94);color:#fff;font-size:11px;line-height:1.35;padding:5px 11px;border-radius:999px;display:none;max-width:80%;white-space:pre-line;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.35)}
   @keyframes pulse{0%{box-shadow:0 0 0 4px rgba(255,209,102,.9)}100%{box-shadow:0 0 0 22px rgba(255,209,102,0)}}
   .statusbar{position:absolute;top:0;left:0;right:0;height:36px;display:flex;justify-content:space-between;align-items:center;padding:0 18px;font-size:12px;color:var(--dim);z-index:4}
@@ -50,7 +51,9 @@
 <body>
 <header>
   <h1>Open<span>Dive</span> — a free Skydive-style phone agent</h1>
-  <p class="sub">Say or type a goal; OpenDive reads the screen's controls, taps/types for you, and stops on the red pearl.
+  <p class="sub">Say or type a goal; OpenDive reads the screen's controls (text-first, no screenshots needed), taps/types for you,
+  and stops on the red square. Tap the pearl for the command panel, queue follow-ups with <b>＋ Queue</b> or “then …”,
+  pause with <b>⏸ Pause</b>, and watch answers land on the green card.
   Most commands are handled by a built-in <b>offline rule engine</b> (no model, no cost). Harder ones go to a
   <b>small open-source model</b> you run yourself (Ollama / llama.cpp / LM Studio) through any OpenAI-compatible API.
   This page is a simulator: the same planner logic as the Android app drives a fake phone. The real app is in
@@ -65,6 +68,7 @@
       <div class="screen" id="screen"></div>
       <div id="pearl" style="left:88%;top:8%"></div>
       <div id="qchip" title="Queued follow-ups — click to expand, double-click to clear"></div>
+      <div id="anscard" title="Tap to dismiss"></div>
     </div>
     <p class="hint" style="width:320px">Fake phone for the web demo. In the Android app these are real screens read via Accessibility.</p>
   </div>
@@ -77,6 +81,7 @@
         <button id="go">▶ Go</button>
         <button id="queue" class="secondary">＋ Queue</button>
         <button id="stop" class="danger">■ Stop</button>
+        <button id="pausebtn" class="secondary">⏸ Pause</button>
         <button id="speak" class="secondary">🎤 Speak</button>
         <button id="reset" class="secondary">Reset phone</button>
       </div>
@@ -103,6 +108,7 @@
       <input type="password" id="apikey" placeholder="(usually empty for local models)">
       <label><input type="checkbox" id="usemodel" checked> Use model planner when rules don't know</label>
       <label><input type="checkbox" id="midcmd" checked> Start mid-command ⚡ (hands-free start + barge-in redirect, Skydive-style)</label>
+      <label><input type="checkbox" id="keeplist"> Keep listening after a task 🎧 (Freedive-style hands-free session)</label>
       <div class="row">
         <button id="testapi" class="secondary">Test API connection</button>
         <button id="findmodels" class="secondary">Find models</button>
@@ -420,6 +426,20 @@ async function modelDecide(goal, snap, history) {
 }
 
 let chipExpanded = false;
+let paused = false;
+let pauseAnnounced = false;
+async function awaitResume() {
+  while (paused && !cancelled) {
+    if (!pauseAnnounced) { log("⏸ Paused — tap ▶ Resume to continue."); pauseAnnounced = true; }
+    await sleep(120);
+  }
+  pauseAnnounced = false;
+}
+function showAnswerCard(text) {
+  const card = $("anscard");
+  card.textContent = "✓ " + String(text).slice(0, 220);
+  card.style.display = "block";
+}
 function updateQueueChip() {
   const chip = $("qchip");
   if (!goalQueue.length) { chip.style.display = "none"; chipExpanded = false; return; }
@@ -449,6 +469,7 @@ async function runAgent(fromQueue) {
   }
   agentRunning = true;
   cancelled = false;
+  paused = false; $("pausebtn").textContent = "⏸ Pause";
   $("go").textContent = "↪ Redirect"; // stays enabled during a run
   let history = [];
   while (true) {
@@ -471,6 +492,8 @@ async function runAgent(fromQueue) {
 
   while (actionsDone < 12) {
     if (cancelled) { log("Stopped by you.", "err"); break; }
+    await awaitResume();
+    if (cancelled) { log("Stopped by you.", "err"); break; }
     if (P.isStopCommand(goal)) { log("Stop word heard.", "err"); break; }
     const snap = driver.snapshot();
     const sig = sigOf(snap);
@@ -486,7 +509,7 @@ async function runAgent(fromQueue) {
     if (!plan || !plan.actions.length) {
       const last = history[history.length - 1];
       if (last && stagnant === 0 && !["WAIT", "NONE"].includes(last.action.kind)) {
-        log("✓ Done: " + P.describe(last.action) + ".", "ok");
+        log("✓ Done: " + P.describe(last.action) + ".", "ok"); showAnswerCard("Done: " + P.describe(last.action) + ".");
       } else {
         log("No planner knows this step. Connect a model below, or simplify the goal.", "err");
       }
@@ -495,6 +518,8 @@ async function runAgent(fromQueue) {
 
     let stopAll = false, doneAll = false;
     for (let ai = 0; ai < plan.actions.length && actionsDone < 12; ai++) {
+      if (cancelled) { stopAll = true; break; }
+      await awaitResume();
       if (cancelled) { stopAll = true; break; }
       const action = plan.actions[ai];
       if ((action.kind === "TAP" || action.kind === "LONG_PRESS")) {
@@ -508,7 +533,7 @@ async function runAgent(fromQueue) {
       log("[" + actionsDone + "] (" + who + ") " + P.describe(action));
       history.push({ action, screen: snap.packageName, note: ai === 0 ? (plan.think || "") : "" });
 
-      if (action.kind === "DONE") { log("✓ " + (action.answer || "Done."), "ok"); doneAll = true; break; }
+      if (action.kind === "DONE") { log("✓ " + (action.answer || "Done."), "ok"); showAnswerCard(action.answer || "Done."); doneAll = true; break; }
       if (action.kind === "STOP") { log("Stopped: " + action.reason, "err"); stopAll = true; break; }
       if (action.kind === "OPEN_APP") {
         if (!driver.openApp(action.target)) { log('No app matching "' + action.target + '".', "err"); stopAll = true; break; }
@@ -564,6 +589,10 @@ async function runAgent(fromQueue) {
   }
   agentRunning = false;
   $("go").textContent = "▶ Go";
+  if ($("keeplist").checked && !cancelled) {
+    log("🎧 Keep listening — say the next thing (or tap ■ Stop).");
+    setTimeout(() => $("speak").click(), 600);
+  }
 }
 
 /* ------------------------------------------------ wiring ---------- */
@@ -585,11 +614,19 @@ EXAMPLES.forEach((ex) => {
   $("chips").appendChild(b);
 });
 
+$("pausebtn").onclick = () => {
+  paused = !paused;
+  $("pausebtn").textContent = paused ? "▶ Resume" : "⏸ Pause";
+  log(paused ? "⏸ Paused." : "▶ Resumed.", paused ? "err" : "ok");
+  if (!paused) pauseAnnounced = false;
+};
+$("pearl").onclick = () => { $("goal").focus(); log("Pip panel: type or speak a command in the box, then Go / Queue."); };
+$("anscard").onclick = () => { $("anscard").style.display = "none"; };
 $("qchip").onclick = () => { chipExpanded = !chipExpanded; updateQueueChip(); };
 $("qchip").ondblclick = () => { goalQueue.length = 0; updateQueueChip(); log("Queue cleared from pearl chip."); };
 $("go").onclick = () => runAgent(false);
 $("queue").onclick = () => runAgent(true);
-$("stop").onclick = () => { pendingGoal = null; goalQueue.length = 0; updateQueueChip(); cancelled = true; log("Stop pressed.", "err"); };
+$("stop").onclick = () => { pendingGoal = null; goalQueue.length = 0; updateQueueChip(); paused = false; $("pausebtn").textContent = "⏸ Pause"; cancelled = true; log("Stop pressed.", "err"); };
 $("reset").onclick = () => { driver.reset(); log("Phone reset.", "dim"); };
 $("speak").onclick = () => {
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
