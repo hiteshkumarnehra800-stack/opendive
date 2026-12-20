@@ -10,6 +10,7 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.IBinder
 import android.view.Gravity
+import android.view.View
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -57,6 +58,8 @@ class OverlayService : Service() {
     private var params: WindowManager.LayoutParams? = null
     private var cursorRoot: FrameLayout? = null
     private var cursorDot: TextView? = null
+    private var queueChip: TextView? = null
+    private var chipExpanded = false
     private var cursorAnimator: ValueAnimator? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -103,6 +106,27 @@ class OverlayService : Service() {
             setPadding(24, 10, 24, 10)
             visibility = TextView.GONE
         }
+        // Queue chip (v0.9): shows lined-up follow-up tasks under the pearl.
+        // Tap = expand/collapse the list; long-press = clear the queue.
+        queueChip = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            background = GradientDrawable().apply {
+                cornerRadius = 24f
+                setColor(Color.argb(235, 92, 70, 200))
+            }
+            setPadding(24, 10, 24, 10)
+            visibility = View.GONE
+            setOnClickListener {
+                chipExpanded = !chipExpanded
+                refreshQueueChip()
+            }
+            setOnLongClickListener {
+                AgentBus.clearQueuedGoals() // listener refreshes the chip
+                true
+            }
+        }
+
         pearl.setOnClickListener {
             val v = statusText
             v?.visibility = if (v?.visibility == TextView.VISIBLE) TextView.GONE else TextView.VISIBLE
@@ -116,6 +140,7 @@ class OverlayService : Service() {
                 addView(pearl); addView(stop)
             })
             addView(statusText)
+            addView(queueChip)
         }
 
         params = WindowManager.LayoutParams(
@@ -210,13 +235,28 @@ class OverlayService : Service() {
             }
         }
         AgentBus.statusListener = { line -> statusText?.post { statusText?.text = line } }
+        AgentBus.queueListener = { queueChip?.post { refreshQueueChip() } }
+        refreshQueueChip()
         statusText?.text = "OpenDive ready"
+    }
+
+    private fun refreshQueueChip() {
+        val chip = queueChip ?: return
+        val goals = AgentBus.queuedGoals()
+        if (goals.isEmpty()) {
+            chip.visibility = View.GONE
+            chipExpanded = false
+            return
+        }
+        chip.visibility = View.VISIBLE
+        chip.text = AgentBus.formatQueueChip(goals, chipExpanded)
     }
 
     override fun onDestroy() {
         try { wm?.removeView(root) } catch (e: Exception) { /* already gone */ }
         try { wm?.removeView(cursorRoot) } catch (e: Exception) { /* already gone */ }
         cursorAnimator?.cancel()
+        AgentBus.queueListener = null
         AgentBus.statusListener = null
         AgentBus.cursorListener = null
         AgentBus.cursorArrivedListener = null

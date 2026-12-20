@@ -431,6 +431,17 @@
     return rest.length >= 2 ? rest : null;
   }
 
+  // Port of AgentBus.formatQueueChip (v0.9 pearl queue chip label).
+  function queueChipText(goals, expanded) {
+    if (!goals.length) return "";
+    const trunc = (s, max) => (s.length <= max ? s : s.slice(0, max - 1) + "\u2026");
+    if (!expanded) return "+" + goals.length + " queued \u00b7 next: " + trunc(goals[0], 26);
+    let out = "+ Queue (" + goals.length + ")";
+    goals.slice(0, 6).forEach((g, i) => { out += "\n" + (i + 1) + ". " + trunc(g, 34); });
+    if (goals.length > 6) out += "\n+" + (goals.length - 6) + " more";
+    return out;
+  }
+
   function isStopCommand(goal) {
     const g = (goal || "").trim().toLowerCase();
     return g === "stop" || g === "cancel" || g === "never mind" || g === "nevermind" || g.startsWith("stop ");
@@ -460,7 +471,7 @@
   const api = {
     labelOf, isSearchBox, findNode, promptText, cleanTarget,
     answerFromScreen, ruleDecide, parseAction, parsePlan, parseFlatObject, resolveIndex,
-    isStopCommand, followUpOf, describe, effectiveSegment,
+    isStopCommand, followUpOf, queueChipText, describe, effectiveSegment,
     SYSTEM_PROMPT:
       "You are the brain of OpenDive, an agent that operates an Android phone. " +
       "You see a text snapshot of the screen: numbered nodes with label, type, and centre coordinates. " +

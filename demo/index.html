@@ -25,6 +25,7 @@
   .node.hit{outline:3px solid #ffd166;outline-offset:2px}
   #pearl{position:absolute;width:26px;height:26px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#d9d2ff,#7c5cff 65%);transform:translate(-50%,-50%);transition:left .15s cubic-bezier(.45,0,.25,1),top .15s cubic-bezier(.45,0,.25,1);z-index:6;box-shadow:0 0 0 4px rgba(124,92,255,.25);pointer-events:none}
   #pearl.pulse{animation:pulse .45s ease}
+  #qchip{position:absolute;top:56px;right:8px;z-index:7;background:rgba(92,70,200,.94);color:#fff;font-size:11px;line-height:1.35;padding:5px 11px;border-radius:999px;display:none;max-width:80%;white-space:pre-line;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.35)}
   @keyframes pulse{0%{box-shadow:0 0 0 4px rgba(255,209,102,.9)}100%{box-shadow:0 0 0 22px rgba(255,209,102,0)}}
   .statusbar{position:absolute;top:0;left:0;right:0;height:36px;display:flex;justify-content:space-between;align-items:center;padding:0 18px;font-size:12px;color:var(--dim);z-index:4}
   .panel{flex:1;min-width:320px;max-width:640px}
@@ -63,6 +64,7 @@
       <div class="notch"></div>
       <div class="screen" id="screen"></div>
       <div id="pearl" style="left:88%;top:8%"></div>
+      <div id="qchip" title="Queued follow-ups — click to expand, double-click to clear"></div>
     </div>
     <p class="hint" style="width:320px">Fake phone for the web demo. In the Android app these are real screens read via Accessibility.</p>
   </div>
@@ -417,18 +419,26 @@ async function modelDecide(goal, snap, history) {
   } finally { clearTimeout(timer); }
 }
 
+let chipExpanded = false;
+function updateQueueChip() {
+  const chip = $("qchip");
+  if (!goalQueue.length) { chip.style.display = "none"; chipExpanded = false; return; }
+  chip.style.display = "block";
+  chip.textContent = P.queueChipText(goalQueue, chipExpanded);
+}
 let agentRunning = false;
 let pendingGoal = null;
 const goalQueue = [];
 async function runAgent(fromQueue) {
   const rawGoal = $("goal").value.trim();
   if (!rawGoal) return;
-  if (P.isStopCommand(rawGoal)) { pendingGoal = null; goalQueue.length = 0; cancelled = true; log("Stop requested.", "err"); return; }
+  if (P.isStopCommand(rawGoal)) { pendingGoal = null; goalQueue.length = 0; updateQueueChip(); cancelled = true; log("Stop requested.", "err"); return; }
   const followUp = P.followUpOf(rawGoal);
   let goal = followUp || rawGoal;
   if (agentRunning) {
     if (fromQueue || followUp) {
       goalQueue.push(goal);
+      updateQueueChip();
       log("＋ Queued follow-up #" + goalQueue.length + ": " + goal);
       return;
     }
@@ -538,6 +548,7 @@ async function runAgent(fromQueue) {
     if (cancelled) { log("Stopped by you.", "err"); break; }
   }
   const queuedNext = !pendingGoal && goalQueue.length ? goalQueue.shift() : null;
+  if (queuedNext) updateQueueChip();
   const next = pendingGoal || queuedNext;
   if (next) {
     const wasRedirect = !!pendingGoal;
@@ -574,9 +585,11 @@ EXAMPLES.forEach((ex) => {
   $("chips").appendChild(b);
 });
 
+$("qchip").onclick = () => { chipExpanded = !chipExpanded; updateQueueChip(); };
+$("qchip").ondblclick = () => { goalQueue.length = 0; updateQueueChip(); log("Queue cleared from pearl chip."); };
 $("go").onclick = () => runAgent(false);
 $("queue").onclick = () => runAgent(true);
-$("stop").onclick = () => { pendingGoal = null; goalQueue.length = 0; cancelled = true; log("Stop pressed.", "err"); };
+$("stop").onclick = () => { pendingGoal = null; goalQueue.length = 0; updateQueueChip(); cancelled = true; log("Stop pressed.", "err"); };
 $("reset").onclick = () => { driver.reset(); log("Phone reset.", "dim"); };
 $("speak").onclick = () => {
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;

@@ -192,4 +192,17 @@ check("v0.8 followUpOf prefixes", () => {
   assert.strictEqual(P.followUpOf("theater mode"), null);
 });
 
+
+check("v0.9 queueChipText formatting", () => {
+  assert.strictEqual(P.queueChipText([]), "");
+  assert.strictEqual(P.queueChipText(["open Settings"]), "+1 queued \u00b7 next: open Settings");
+  assert.strictEqual(P.queueChipText(["a", "b", "c"]), "+3 queued \u00b7 next: a");
+  const exp = P.queueChipText(["g1","g2","g3","g4","g5","g6","g7","g8"], true);
+  assert.ok(exp.startsWith("+ Queue (8)"));
+  assert.ok(exp.includes("6. g6") && exp.includes("+2 more"));
+  assert.ok(!exp.includes("g7"));
+  const long = P.queueChipText(["x".repeat(50)]);
+  assert.ok(long.length <= 45 && long.endsWith("\u2026"));
+});
+
 console.log(`\nAll ${passed} planner checks passed.`);
