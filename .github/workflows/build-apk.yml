@@ -16,6 +16,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     permissions:
       contents: read
       issues: write
@@ -62,6 +63,7 @@ jobs:
         run: gradle wrapper --gradle-version 8.7 --distribution-type bin
 
       - name: Unit tests
+        timeout-minutes: 10
         working-directory: android
         run: |
           set -o pipefail
