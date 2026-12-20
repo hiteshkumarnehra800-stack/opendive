@@ -109,6 +109,11 @@ You can also point the simulator's model settings at your own Ollama/llama.cpp.
 2. **Allow the overlay** — “Setup 2” grants the floating pearl (status dot + red stop square).
 3. **(Optional) connect a model** — pick a preset in the app (**Arena.ai API** / OpenAI / Anthropic (Claude) / Google Gemini / OpenRouter / Groq / Together / Mistral / DeepSeek / xAI / Ollama on PC / llama.cpp on this phone / LM Studio / your own custom endpoint), paste an API key if needed, tap **Test API** and **Find models**, or untick *Use model* for rules-only. Arena binding details: [`docs/ARENA_API.md`](docs/ARENA_API.md).
 4. Type or 🎤 dictate a goal, tap **▶ Go**, then go Home and watch it work.
+   While it runs: **■ Stop** halts instantly, **⏸** (pearl panel) pauses between
+   steps, **＋ Queue** / *“then …”* lines up follow-ups, a plain new goal +
+   **↪ Redirect** takes over mid-task, and **🎧 Keep listening** (optional)
+   reopens the mic after each task. Add the **OpenDive Quick Settings tile**
+   to your shade for one-tap access from anywhere.
 
 Requires Android 8.0+ (API 26). ARM64 recommended for best results with on-phone models.
 
@@ -126,10 +131,13 @@ Requires Android 8.0+ (API 26). ARM64 recommended for best results with on-phone
 | `scroll down` · `go back` · `go home` · `wait` | Navigation primitives |
 | `stop` | Cancels the run immediately |
 
-When rules don't know a step, OpenDive asks your model: it sends a compact text
-snapshot of the screen (`"Timer" [TextView] tap @(540,400)`) plus the goal and
-history, and the model replies with **one JSON action**
-(`{"action":"tap","target":"Timer"}`). The full contract is in
+When rules don't know a step, OpenDive asks your model: it sends a compact,
+**text-first** snapshot of the screen (`2: "Timer" [TextView] tap @(540,400)` —
+numbered nodes, interactive controls prioritised, no screenshot needed) plus the
+goal and screen memory, and the model replies with a **plan** —
+`{"think":"…","expect":"…","actions":[…]}` — a short action sequence executed
+back-to-back from one round-trip, then verified against the `expect` label
+(legacy single-action replies still parse). The full contract is in
 [`ModelPlanner.kt`](android/app/src/main/java/com/opendive/app/ModelPlanner.kt).
 
 ## Local API server (`server/`)
@@ -153,9 +161,10 @@ You ──goal──▶ AgentEngine ──▶ RulePlanner (offline, instant) ─
                     │                                 ▼
                     │                        ModelPlanner ──HTTP──▶ your Ollama/llama.cpp/LM Studio
                     │                                 ▲                    │
-                    └──────one JSON action────────────┴────────────────────┘
-                                    │
+                    └──── plan {think,expect,actions} ─┴───────────────────┘
+                                    │  verify expect · back-out on miss · pause between steps
         ScreenDriver (AccessibilityService): snapshot labels/coords/flags ⇄ tap/type/scroll/open-app
+        Pearl overlay: status + queue chip + answer card + command panel (tap pearl, anywhere)
 ```
 
 Most steps never touch a model: the accessibility tree is read directly and the
@@ -169,14 +178,14 @@ tiny free models are good enough. Full design notes: [`docs/MODELS.md`](docs/MOD
 android/   Kotlin Android app (zero runtime dependencies) + JUnit tests
 server/    Python stdlib OpenAI-compatible proxy + tests
 demo/      Web simulator (planner.js is a tested port of the Kotlin core)
-docs/      MODELS.md — which free models to run, and where
+docs/      MODELS.md (free models) · PROVIDERS.md (API keys per provider) · ARENA_API.md (Arena binding)
 ```
 
 ## Tests
 
 ```bash
-node demo/test_planner.js        # planner logic (mirrors the Kotlin tests)
-python3 server/test_server.py    # API proxy against a fake backend
+node demo/test_planner.js        # planner logic — 24 checks (mirrors the Kotlin tests)
+python3 server/test_server.py    # API proxy against a fake backend — 11 tests
 cd android && ./gradlew testDebugUnitTest   # Kotlin core: RulePlanner, JSON parser, agent loop, safety
 ```
 
@@ -186,6 +195,8 @@ cd android && ./gradlew testDebugUnitTest   # Kotlin core: RulePlanner, JSON par
 - Small models occasionally emit invalid actions; the parser rejects them and the rule engine carries on where it can.
 - The debug APK is signed with the debug key (fine for personal sideloading). Build a release key for distribution.
 - Automation can tap the wrong look-alike control; the pearl **■** is always one tap away, and payment taps are blocked by design.
+- The pearl **command panel** needs a focusable overlay window for its keyboard; a few OEMs limit this — if typing doesn't work there, command from the app or the Quick Settings tile instead.
+- **Keep listening** holds the mic open between your spoken goals (session only, off by default); **Pause** takes effect between steps — a model request already in flight finishes first.
 
 ## Licence
 
