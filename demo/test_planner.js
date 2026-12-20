@@ -182,4 +182,14 @@ check("v0.7 promptText prioritises interactive nodes, keeps indices", () => {
   assert.ok(t.includes("more interactive nodes"));
 });
 
+
+check("v0.8 followUpOf prefixes", () => {
+  assert.strictEqual(P.followUpOf("then open Settings"), "open Settings");
+  assert.strictEqual(P.followUpOf("and then tap Wi-Fi"), "tap Wi-Fi");
+  assert.strictEqual(P.followUpOf("Also take a photo"), "take a photo");
+  assert.strictEqual(P.followUpOf("open Clock"), null);
+  assert.strictEqual(P.followUpOf("then"), null);
+  assert.strictEqual(P.followUpOf("theater mode"), null);
+});
+
 console.log(`\nAll ${passed} planner checks passed.`);

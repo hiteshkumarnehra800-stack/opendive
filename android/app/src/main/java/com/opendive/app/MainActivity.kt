@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var goButton: Button
     private lateinit var stopButton: Button
+    private lateinit var queueButton: Button
     private var recognizer: SpeechRecognizer? = null
     private val providerButtons = mutableListOf<Pair<Button, ProviderPreset>>()
     private var saveCustomBtn: View? = null
@@ -85,9 +86,14 @@ class MainActivity : Activity() {
         }
         stopButton = Button(this).apply {
             text = "■  Stop"
-            setOnClickListener { AgentBus.pendingGoal = null; AgentBus.cancelRequested = true; appendLog("Stop requested.") }
+            setOnClickListener { AgentBus.pendingGoal = null; AgentBus.clearQueuedGoals(); AgentBus.cancelRequested = true; appendLog("Stop requested.") }
+        }
+        queueButton = Button(this).apply {
+            text = "＋ Queue"
+            setOnClickListener { runAgent(fromQueue = true) }
         }
         rowBtns.addView(goButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        rowBtns.addView(queueButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f))
         rowBtns.addView(stopButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(rowBtns)
 
@@ -444,17 +450,24 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun runAgent() {
+    private fun runAgent(fromQueue: Boolean = false) {
         saveSettings()
-        val goal = goalInput.text.toString().trim()
-        if (goal.isEmpty()) { appendLog("Type or speak a goal first."); return }
-        if (RulePlanner.isStopCommand(goal)) {
-            AgentBus.pendingGoal = null; AgentBus.cancelRequested = true
+        val rawGoal = goalInput.text.toString().trim()
+        if (rawGoal.isEmpty()) { appendLog("Type or speak a goal first."); return }
+        if (RulePlanner.isStopCommand(rawGoal)) {
+            AgentBus.pendingGoal = null; AgentBus.clearQueuedGoals(); AgentBus.cancelRequested = true
             appendLog("Stop requested."); return
         }
+        // "then ..." / Queue button while busy = follow-up AFTER this task;
+        // anything else while busy = urgent redirect (interrupt now).
+        val followUp = RulePlanner.followUpOf(rawGoal)
+        val goal = followUp ?: rawGoal
         if (AgentBus.running) {
-            // Mid-task redirect (barge-in): interrupt now, queue the new
-            // goal — the run loop picks it up from the current screen.
+            if (fromQueue || followUp != null) {
+                val pos = AgentBus.enqueueGoal(goal)
+                appendLog("＋ Queued follow-up #$pos: $goal")
+                return
+            }
             AgentBus.pendingGoal = goal
             AgentBus.cancelRequested = true
             appendLog("↪ Redirecting mid-task to: $goal")
@@ -488,15 +501,22 @@ class MainActivity : Activity() {
             while (true) {
                 val result = engine.run(currentGoal, settings.maxSteps,
                     isCancelled = { AgentBus.cancelRequested }, initialHistory = seed)
-                val next = AgentBus.pendingGoal
+                val redirect = AgentBus.pendingGoal?.takeIf { it.isNotBlank() }
+                val queued = if (redirect == null) AgentBus.pollQueuedGoal() else null
+                val next = redirect ?: queued
                 if (next.isNullOrBlank()) { finalResult = result; break }
-                // Redirect queued: hand off from this screen, memory note included.
                 AgentBus.pendingGoal = null
                 AgentBus.cancelRequested = false
-                seed = listOf(Step(Action(Action.Kind.WAIT, ms = 0), "", "",
-                    "previous task '$currentGoal' interrupted mid-way (${result.answer.take(80)}); user redirected — pursue the NEW goal from the current screen"))
+                val note = if (redirect != null)
+                    "previous task '$currentGoal' interrupted mid-way (${result.answer.take(80)}); user redirected — pursue the NEW goal from the current screen"
+                else
+                    "previous task '$currentGoal' finished (${result.answer.take(80)}); queued follow-up — continue from the current screen"
+                seed = listOf(Step(Action(Action.Kind.WAIT, ms = 0), "", "", note))
                 currentGoal = next
-                runOnUiThread { appendLog("↪ New task (mid-command redirect): $next") }
+                runOnUiThread {
+                    appendLog(if (redirect != null) "↪ New task (mid-command redirect): $next"
+                              else "＋ Running queued follow-up: $next")
+                }
             }
             AgentBus.running = false
             val fin = finalResult
