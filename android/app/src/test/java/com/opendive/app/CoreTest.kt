@@ -548,6 +548,39 @@ class CoreTest {
         assertEquals(null, AgentBus.pollQueuedGoal())
     }
 
+    @Test fun queueChipTextFormatting() {
+        assertEquals("", AgentBus.formatQueueChip(emptyList()))
+        assertEquals("+1 queued · next: open Settings",
+            AgentBus.formatQueueChip(listOf("open Settings")))
+        assertEquals("+3 queued · next: a",
+            AgentBus.formatQueueChip(listOf("a", "b", "c")))
+        // Long goals truncate with an ellipsis in the collapsed chip.
+        val long = AgentBus.formatQueueChip(listOf("x".repeat(50)))
+        assertTrue(long.length <= 45 && long.endsWith("…"))
+        // Expanded: header + numbered list, capped with a "+k more" tail.
+        val exp = AgentBus.formatQueueChip((1..8).map { "goal$it" }, expanded = true)
+        assertTrue(exp.startsWith("+ Queue (8)"))
+        assertTrue(exp.contains("1. goal1") && exp.contains("6. goal6"))
+        assertTrue(exp.contains("+2 more"))
+        assertTrue(!exp.contains("goal7"))
+    }
+
+    @Test fun queueListenerFiresOnChanges() {
+        AgentBus.clearQueuedGoals()
+        var fired = 0
+        AgentBus.queueListener = { fired++ }
+        try {
+            AgentBus.enqueueGoal("one")
+            AgentBus.enqueueGoal("two")
+            AgentBus.pollQueuedGoal()
+            AgentBus.clearQueuedGoals()
+            assertEquals(4, fired)
+        } finally {
+            AgentBus.queueListener = null
+            AgentBus.clearQueuedGoals()
+        }
+    }
+
     @Test fun engineCancellation() {
         val driver = FakeDriver(listOf(clockScreen()))
         val engine = AgentEngine(driver, listOf(RulePlanner.asPlanner), sleepMs = {})

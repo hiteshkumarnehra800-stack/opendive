@@ -166,18 +166,49 @@ object AgentBus {
     private val queueLock = Object()
     private val goalQueue = mutableListOf<String>()
 
-    fun enqueueGoal(goal: String): Int = synchronized(queueLock) {
-        goalQueue.add(goal)
-        goalQueue.size
+    fun enqueueGoal(goal: String): Int {
+        val size = synchronized(queueLock) { goalQueue.add(goal); goalQueue.size }
+        notifyQueueChanged()
+        return size
     }
 
-    fun pollQueuedGoal(): String? = synchronized(queueLock) {
-        if (goalQueue.isEmpty()) null else goalQueue.removeAt(0)
+    fun pollQueuedGoal(): String? {
+        val goal = synchronized(queueLock) {
+            if (goalQueue.isEmpty()) null else goalQueue.removeAt(0)
+        }
+        if (goal != null) notifyQueueChanged()
+        return goal
     }
 
-    fun clearQueuedGoals() = synchronized(queueLock) { goalQueue.clear() }
+    fun clearQueuedGoals() {
+        synchronized(queueLock) { goalQueue.clear() }
+        notifyQueueChanged()
+    }
 
     fun queuedGoals(): List<String> = synchronized(queueLock) { goalQueue.toList() }
+
+    /** Fired whenever the queue changes (overlay chip refreshes itself). */
+    var queueListener: (() -> Unit)? = null
+
+    fun notifyQueueChanged() {
+        queueListener?.invoke()
+    }
+
+    /**
+     * Pure chip-label formatting (v0.9): collapsed one-liner or expanded
+     * numbered list. Mirrored in demo/planner.js (queueChipText).
+     */
+    fun formatQueueChip(goals: List<String>, expanded: Boolean = false): String {
+        if (goals.isEmpty()) return ""
+        fun trunc(s: String, max: Int) = if (s.length <= max) s else s.take(max - 1) + "…"
+        if (!expanded) return "+${goals.size} queued · next: ${trunc(goals.first(), 26)}"
+        val sb = StringBuilder("+ Queue (${goals.size})")
+        goals.take(6).forEachIndexed { i, g ->
+            sb.append("\n${i + 1}. ").append(trunc(g, 34))
+        }
+        if (goals.size > 6) sb.append("\n+${goals.size - 6} more")
+        return sb.toString()
+    }
     @Volatile var running: Boolean = false
     @Volatile var status: String = "Idle"
     var logListener: ((String) -> Unit)? = null

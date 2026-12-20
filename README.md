@@ -17,6 +17,11 @@ OpenDive is the free, open-source, phone-first version:
 - **Private by design** — the agent reads the accessibility tree (labels + coordinates), not screenshots shipped to a server. Nothing leaves your devices unless you point it at a cloud endpoint yourself.
 - **Safe** — it refuses to tap payment controls (`Pay`, `Buy now`, `Subscribe`, `Transfer`…), caps steps, detects stuck loops, and the red pearl stop always wins.
 
+### What's new in v0.9 — pearl queue chip
+
+- **See your task line-up at a glance** — a chip under the floating pearl shows queued follow-ups (`+2 queued · next: take a selfie`) and updates live on enqueue/dequeue/clear, even while OpenDive works inside other apps.
+- **Tap the chip** to expand the full numbered queue; **long-press** it to clear the queue (expansion state persists as tasks drain).
+
 ### What's new in v0.8 — queued follow-ups
 
 - **Line up tasks while one runs** — tap **＋ Queue** (or speak a command starting with *then / and then / also / next*) and the goal is queued FIFO instead of interrupting: when the current task finishes, the queued follow-up starts automatically from wherever it ended, with a memory note about the completed task. Queue as many as you like; ■ Stop clears the queue too.
