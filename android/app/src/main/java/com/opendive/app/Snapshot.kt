@@ -108,14 +108,29 @@ data class ScreenSnapshot(
         return best
     }
 
-    /** Compact text rendering sent to a model (keeps tokens low). */
+    /**
+     * Compact text rendering sent to a model — the PRIMARY signal.
+     * Skydive-style agents run on this text tree alone (no screenshots);
+     * an attached image is only an optional extra for vision models.
+     *
+     * v0.7 prioritisation: when nodes exceed the token budget, editable
+     * and clickable controls win the slots — but the survivors are always
+     * displayed in ORIGINAL index order, so index grounding stays exact.
+     */
     fun toPromptText(maxNodes: Int = 60): String {
+        fun rank(n: UiNode): Int =
+            (if (n.editable) 4 else 0) + (if (n.clickable) 2 else 0) + (if (n.label().isNotBlank()) 1 else 0)
+        val interesting = nodes.indices.filter { rank(nodes[it]) > 0 }
+        val shownIdx = interesting
+            .sortedByDescending { rank(nodes[it]) } // stable: ties keep index order
+            .take(maxNodes)
+            .sorted()
         val sb = StringBuilder()
         sb.append("app=").append(packageName.ifBlank { "?" })
         if (windowTitle.isNotBlank()) sb.append(" title=\"").append(windowTitle).append('"')
         sb.append(" screen=").append(screenWidth).append('x').append(screenHeight).append('\n')
-        val shown = nodes.take(maxNodes)
-        shown.forEachIndexed { i, n ->
+        for (i in shownIdx) {
+            val n = nodes[i]
             val label = n.label().replace('\n', ' ').take(60)
             sb.append(i).append(": \"").append(label).append('"')
             val cls = n.className.substringAfterLast('.')
@@ -123,10 +138,15 @@ data class ScreenSnapshot(
             if (n.clickable) sb.append(" tap")
             if (n.editable) sb.append(" type")
             if (n.scrollable) sb.append(" scroll")
+            if (n.focused) sb.append(" *focused")
             sb.append(" @(").append(n.x).append(',').append(n.y).append(")\n")
         }
-        if (nodes.size > maxNodes) sb.append("... ").append(nodes.size - maxNodes).append(" more nodes\n")
-        if (hasImage) sb.append("[a screenshot of this screen is attached]\n")
+        if (interesting.size > maxNodes) {
+            sb.append("... ").append(interesting.size - maxNodes).append(" more interactive nodes\n")
+        } else if (nodes.size > shownIdx.size) {
+            sb.append("(+").append(nodes.size - shownIdx.size).append(" decorative nodes omitted)\n")
+        }
+        if (hasImage) sb.append("[screenshot attached as an optional extra — the numbered text above is the primary signal]\n")
         return sb.toString()
     }
 }

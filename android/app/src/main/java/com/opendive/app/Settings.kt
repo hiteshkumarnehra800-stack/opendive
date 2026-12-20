@@ -68,6 +68,15 @@ class Settings(context: Context) {
         get() = prefs.getInt("max_steps", 12)
         set(v) = prefs.edit().putInt("max_steps", v).apply()
 
+    /**
+     * Mid-command start (v0.7, Skydive-style): begin the task as soon as
+     * speech settles — without waiting for the user to tap Go — and let a
+     * new command redirect a task that is already running.
+     */
+    var startOnPartial: Boolean
+        get() = prefs.getBoolean("start_on_partial", true)
+        set(v) = prefs.edit().putBoolean("start_on_partial", v).apply()
+
     /** Attach a JPEG screenshot to model requests (vision models only). */
     var attachScreenshot: Boolean
         get() = prefs.getBoolean("attach_screenshot", false)
@@ -140,6 +149,14 @@ class Settings(context: Context) {
 /** Tiny shared bus between the UI, the floating pearl and the agent thread. */
 object AgentBus {
     @Volatile var cancelRequested: Boolean = false
+
+    /**
+     * Mid-task redirect (v0.7): a goal queued while a run is in progress.
+     * The engine stops at its next checkpoint; the UI loop then starts
+     * this goal from the current screen with a memory note about the
+     * interrupted task. Null when no redirect is queued.
+     */
+    @Volatile var pendingGoal: String? = null
     @Volatile var running: Boolean = false
     @Volatile var status: String = "Idle"
     var logListener: ((String) -> Unit)? = null

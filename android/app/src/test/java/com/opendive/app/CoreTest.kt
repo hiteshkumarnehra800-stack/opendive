@@ -146,7 +146,7 @@ class CoreTest {
     @Test fun snapshotPromptNotesAttachedScreenshot() {
         val s = ScreenSnapshot(nodes = listOf(UiNode(text = "Timer", clickable = true)), imageBase64 = "abc123")
         assertTrue(s.hasImage)
-        assertTrue(s.toPromptText().contains("screenshot of this screen is attached"))
+        assertTrue(s.toPromptText().contains("screenshot attached as an optional extra"))
     }
 
     @Test fun stopWords() {
@@ -485,6 +485,43 @@ class CoreTest {
         assertEquals(100f, y, 0.001f)
         val (x0, y0) = CursorMotion.easedPoint(0f, 0f, 100f, 200f, 0f)
         assertEquals(0f, x0, 0.001f); assertEquals(0f, y0, 0.001f)
+    }
+
+    @Test fun promptTextPrioritisesInteractiveNodesKeepsIndices() {
+        // 90 decorative labelled nodes, then the clickable target at index 90,
+        // plus a focused editable at 91. Budget 60 must keep 90 & 91 (Text-first:
+        // interactive controls win slots) and display true indices.
+        val nodes = (0 until 90).map { UiNode(text = "Filler$it", x = it, y = 0) } +
+            listOf(
+                UiNode(text = "StartButton", x = 540, y = 900, clickable = true),
+                UiNode(text = "", x = 100, y = 200, editable = true, focused = true)
+            )
+        val text = ScreenSnapshot(nodes = nodes).toPromptText()
+        assertTrue("clickable at 90 must survive the budget:\n$text", text.contains("90:"))
+        assertTrue(text.contains("StartButton"))
+        assertTrue(text.contains("91:"))
+        assertTrue("focused marker missing:\n$text", text.contains("*focused"))
+        assertTrue(text.contains("more interactive nodes"))
+    }
+
+    @Test fun engineSeedsHistoryFromInterruptedTask() {
+        val seed = listOf(Step(Action(Action.Kind.WAIT, ms = 0), "", "",
+            "previous task 'open Clock' interrupted mid-way; user redirected"))
+        var seenNotes: List<Step> = emptyList()
+        val capturing = object : Planner {
+            override val name = "capture"
+            override fun decide(goal: String, snap: ScreenSnapshot, history: List<Step>): Action? {
+                seenNotes = history
+                return Action(Action.Kind.DONE, answer = "ok")
+            }
+        }
+        val driver = FakeDriver(listOf(clockScreen()))
+        val engine = AgentEngine(driver, listOf(capturing), sleepMs = {})
+        val r = engine.run("tap Timer instead", maxSteps = 4, initialHistory = seed)
+        assertTrue(r.success)
+        assertTrue("planner should see the seed note", seenNotes.any { it.note.contains("interrupted mid-way") })
+        // Seed does not eat the action budget: budget counts only this run's actions.
+        assertEquals(1, r.steps.count { it.action.kind == Action.Kind.DONE })
     }
 
     @Test fun engineCancellation() {
