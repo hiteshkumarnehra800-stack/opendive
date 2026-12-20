@@ -17,6 +17,13 @@ OpenDive is the free, open-source, phone-first version:
 - **Private by design** — the agent reads the accessibility tree (labels + coordinates), not screenshots shipped to a server. Nothing leaves your devices unless you point it at a cloud endpoint yourself.
 - **Safe** — it refuses to tap payment controls (`Pay`, `Buy now`, `Subscribe`, `Transfer`…), caps steps, detects stuck loops, and the red pearl stop always wins.
 
+### What's new in v0.4 — bring your own API key
+
+- **Provider manager in the app** — tap a provider to load its saved Base URL / Model / API key; each provider keeps its own, so you can switch between e.g. Arena, OpenAI, Claude and your PC's Ollama without retyping keys. Keys are stored Keystore-encrypted on-device only.
+- **15 built-in presets**: Arena.ai, OpenAI, **Anthropic (Claude)** (native Messages API — `x-api-key` auth, `/v1/messages`), Google Gemini (OpenAI-compat endpoint), OpenRouter, Groq, Together, Mistral, DeepSeek, xAI, plus keyless local Ollama / LM Studio / llama.cpp / the bundled OpenDive server.
+- **Save / remove custom endpoints** — type any OpenAI-compatible base URL once and keep it as a named provider alongside the presets.
+- **Find models** works per provider (`GET /v1/models`), and legacy single-key settings migrate automatically into the matching provider slot. Full guide: [`docs/PROVIDERS.md`](docs/PROVIDERS.md).
+
 ### What's new in v0.3 — zero-wait speed
 
 - **No fixed sleeps:** after each action the agent polls the screen every 50 ms and moves on the moment the screen has *changed and stabilised* (~150–200 ms typical, vs. a fixed 650 ms before). Slow screens (app launches, search) get a longer adaptive window — never a blind timer.
@@ -59,7 +66,7 @@ You can also point the simulator's model settings at your own Ollama/llama.cpp.
 
 1. **Enable Accessibility** — OpenDive's “Setup 1” button opens Android Accessibility settings; turn on **OpenDive Control**. This is what lets it see labels and tap/type (same mechanism every phone agent uses).
 2. **Allow the overlay** — “Setup 2” grants the floating pearl (status dot + red stop square).
-3. **(Optional) connect a model** — pick a preset in the app (**Arena.ai API** / Ollama on PC / llama.cpp on this phone / LM Studio), paste an API key if needed, tap **Test API** and **Find models**, or untick *Use model* for rules-only. Arena binding details: [`docs/ARENA_API.md`](docs/ARENA_API.md).
+3. **(Optional) connect a model** — pick a preset in the app (**Arena.ai API** / OpenAI / Anthropic (Claude) / Google Gemini / OpenRouter / Groq / Together / Mistral / DeepSeek / xAI / Ollama on PC / llama.cpp on this phone / LM Studio / your own custom endpoint), paste an API key if needed, tap **Test API** and **Find models**, or untick *Use model* for rules-only. Arena binding details: [`docs/ARENA_API.md`](docs/ARENA_API.md).
 4. Type or 🎤 dictate a goal, tap **▶ Go**, then go Home and watch it work.
 
 Requires Android 8.0+ (API 26). ARM64 recommended for best results with on-phone models.
