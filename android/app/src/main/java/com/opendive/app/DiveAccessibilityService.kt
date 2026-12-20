@@ -152,19 +152,32 @@ class DiveAccessibilityService : AccessibilityService(), ScreenDriver {
 
     // --------------------------------------------------------------- actions
 
+    /**
+     * Glide the pearl to (x,y) and block until it actually arrives
+     * (v0.6: replaces fixed 110ms sleeps — taps now land exactly as the
+     * cursor settles, and short hops don't wait for long glides).
+     * No overlay -> no wait at all. Timeout is only a safety net.
+     */
+    private fun pearlTo(x: Int, y: Int) {
+        if (AgentBus.cursorListener == null) return
+        val latch = CountDownLatch(1)
+        AgentBus.cursorArrivedListener = { latch.countDown() }
+        AgentBus.moveCursor(x, y)
+        latch.await(280, TimeUnit.MILLISECONDS)
+        AgentBus.cursorArrivedListener = null
+    }
+
     override fun perform(action: Action): Boolean = when (action.kind) {
         Action.Kind.TAP -> {
             val (snap, pairs) = collectLive()
             val wanted = snap.find(action.target) ?: return gestureTapAtNodeCenter(pairs, action.target)
             val live = pairs.firstOrNull { it.first == wanted }?.second ?: return false
             val (cx, cy) = liveCenter(live)
-            AgentBus.moveCursor(cx, cy) // pearl glides to the target first
-            Thread.sleep(110)
+            pearlTo(cx, cy) // pearl glides to the target first; tap on arrival
             tapNode(live) || gesture(cx, cy)
         }
         Action.Kind.TAP_XY -> {
-            AgentBus.moveCursor(action.x, action.y)
-            Thread.sleep(110)
+            pearlTo(action.x, action.y)
             gesture(action.x, action.y)
         }
         Action.Kind.LONG_PRESS -> {
@@ -174,12 +187,10 @@ class DiveAccessibilityService : AccessibilityService(), ScreenDriver {
                 ?: pairs.firstOrNull { action.target.isNotBlank() && it.first.label().contains(action.target, ignoreCase = true) }?.second
             if (live != null) {
                 val (cx, cy) = liveCenter(live)
-                AgentBus.moveCursor(cx, cy)
-                Thread.sleep(110)
+                pearlTo(cx, cy)
                 gestureLongPress(cx, cy)
             } else if (action.x != 0 || action.y != 0) {
-                AgentBus.moveCursor(action.x, action.y)
-                Thread.sleep(110)
+                pearlTo(action.x, action.y)
                 gestureLongPress(action.x, action.y)
             } else false
         }
@@ -192,11 +203,19 @@ class DiveAccessibilityService : AccessibilityService(), ScreenDriver {
             val (snap, pairs) = collectLive()
             if (!typeInto(pairs, action.text, searchFirst = true)) false
             else {
-                Thread.sleep(350)
-                val (_, pairs2) = collectLive()
-                val searchBtn = snap.find("Search") ?: pairs2.firstOrNull {
-                    it.first.label().equals("search", ignoreCase = true) && it.first.clickable
-                }?.first
+                // Adaptive (v0.6): poll for the Search button (~50ms typical)
+                // instead of a fixed 350ms sleep; give up after ~600ms.
+                var pairs2 = pairs
+                var searchBtn: UiNode? = null
+                var tries = 0
+                while (tries++ < 12 && searchBtn == null) {
+                    val (s2, p2) = collectLive()
+                    pairs2 = p2
+                    searchBtn = s2.find("Search") ?: p2.firstOrNull {
+                        it.first.label().equals("search", ignoreCase = true) && it.first.clickable
+                    }?.first
+                    if (searchBtn == null) Thread.sleep(50)
+                }
                 when {
                     searchBtn != null -> {
                         val live = pairs2.firstOrNull { it.first == searchBtn }?.second
@@ -274,8 +293,7 @@ class DiveAccessibilityService : AccessibilityService(), ScreenDriver {
     private fun gestureTapAtNodeCenter(pairs: List<Pair<UiNode, AccessibilityNodeInfo>>, target: String): Boolean {
         val hit = pairs.firstOrNull { it.first.label().contains(target, ignoreCase = true) } ?: return false
         val (x, y) = liveCenter(hit.second)
-        AgentBus.moveCursor(x, y)
-        Thread.sleep(110)
+        pearlTo(x, y)
         return gesture(x, y)
     }
 
@@ -295,7 +313,7 @@ class DiveAccessibilityService : AccessibilityService(), ScreenDriver {
         // Fallback: clipboard + paste (works in many WebViews/editors).
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("opendive", text))
-        Thread.sleep(80)
+        Thread.sleep(40)
         return node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
     }
 
@@ -316,8 +334,12 @@ class DiveAccessibilityService : AccessibilityService(), ScreenDriver {
         val cx = m.widthPixels / 2f
         val (y1, y2) = if (down) (m.heightPixels * 0.72f) to (m.heightPixels * 0.32f)
                        else (m.heightPixels * 0.32f) to (m.heightPixels * 0.72f)
-        val path = Path().apply { moveTo(cx, y1); lineTo(cx, y2) }
-        val stroke = GestureDescription.StrokeDescription(path, 0, 280)
+        val bend = if (down) 36f else -36f // slight arc feels like a finger, not a jump-cut
+        val path = Path().apply {
+            moveTo(cx, y1)
+            quadTo(cx + bend, (y1 + y2) / 2f, cx, y2)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 240)
         return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 

@@ -280,7 +280,7 @@ class CoreTest {
         val engine = AgentEngine(driver, listOf(RulePlanner.asPlanner), sleepMs = { sleptMs += it })
         val r = engine.run("tap Timer", maxSteps = 3)
         assertTrue(r.success)
-        assertTrue("expected adaptive settle << 650ms fixed sleep, slept=$sleptMs", sleptMs < 400)
+        assertTrue("expected adaptive settle << 650ms fixed sleep, slept=$sleptMs", sleptMs < 300) // v0.6: check-first polling + 110ms stability
     }
 
     @Test fun extractDeltaContentFromSseChunk() {
@@ -445,6 +445,46 @@ class CoreTest {
         assertTrue(mem.contains("not seen"))
         assertTrue(mem.contains("warnings"))
         assertEquals("", ModelPlanner.buildMemory(emptyList()))
+    }
+
+    // ---------------------------------------------------------- v0.6 motion
+
+    @Test fun cursorEaseEndpointsAndMonotonic() {
+        assertEquals(0f, CursorMotion.easeInOutCubic(0f), 0.0001f)
+        assertEquals(1f, CursorMotion.easeInOutCubic(1f), 0.0001f)
+        assertEquals(0.5f, CursorMotion.easeInOutCubic(0.5f), 0.0001f)
+        // Clamped outside [0,1]
+        assertEquals(0f, CursorMotion.easeInOutCubic(-0.5f), 0.0001f)
+        assertEquals(1f, CursorMotion.easeInOutCubic(1.5f), 0.0001f)
+        // Monotonic non-decreasing across the glide
+        var prev = -1f
+        for (i in 0..20) {
+            val v = CursorMotion.easeInOutCubic(i / 20f)
+            assertTrue("ease not monotonic at $i", v >= prev)
+            prev = v
+        }
+        // Ease-in-out: slow start AND slow finish (quarter point below linear)
+        assertTrue(CursorMotion.easeInOutCubic(0.25f) < 0.25f)
+        assertTrue(CursorMotion.easeInOutCubic(0.75f) > 0.75f)
+    }
+
+    @Test fun cursorDurationScalesWithDistance() {
+        val hop = CursorMotion.durationMs(0f, 0f, 60f, 0f)          // tiny hop: snappy
+        val mid = CursorMotion.durationMs(0f, 0f, 540f, 300f)       // half screen
+        val far = CursorMotion.durationMs(0f, 0f, 1080f, 1920f)     // full diagonal
+        assertTrue("hop=$hop should beat mid=$mid", hop < mid)
+        assertTrue("mid=$mid should beat far=$far", mid < far)
+        assertTrue("bounds: hop=$hop far=$far", hop in 85..230 && far in 85..230)
+        assertEquals(230L, far) // clamped at the graceful maximum
+        assertEquals(85L, CursorMotion.durationMs(10f, 10f, 10f, 10f)) // no-move floor
+    }
+
+    @Test fun cursorEasedPointHitsMidpoint() {
+        val (x, y) = CursorMotion.easedPoint(0f, 0f, 100f, 200f, 0.5f)
+        assertEquals(50f, x, 0.001f)
+        assertEquals(100f, y, 0.001f)
+        val (x0, y0) = CursorMotion.easedPoint(0f, 0f, 100f, 200f, 0f)
+        assertEquals(0f, x0, 0.001f); assertEquals(0f, y0, 0.001f)
     }
 
     @Test fun engineCancellation() {

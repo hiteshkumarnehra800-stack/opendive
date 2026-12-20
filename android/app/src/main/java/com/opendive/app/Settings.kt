@@ -158,4 +158,11 @@ object AgentBus {
     fun moveCursor(xPx: Int, yPx: Int) {
         cursorListener?.invoke(xPx, yPx)
     }
+
+    /** Fired by the overlay when the pearl glide finishes (or is superseded). */
+    var cursorArrivedListener: (() -> Unit)? = null
+
+    fun notifyCursorArrived() {
+        cursorArrivedListener?.invoke()
+    }
 }
