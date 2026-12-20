@@ -73,6 +73,7 @@
       <textarea id="goal" rows="2">open Clock and tap Timer</textarea>
       <div class="row">
         <button id="go">▶ Go</button>
+        <button id="queue" class="secondary">＋ Queue</button>
         <button id="stop" class="danger">■ Stop</button>
         <button id="speak" class="secondary">🎤 Speak</button>
         <button id="reset" class="secondary">Reset phone</button>
@@ -418,10 +419,20 @@ async function modelDecide(goal, snap, history) {
 
 let agentRunning = false;
 let pendingGoal = null;
-async function runAgent() {
-  let goal = $("goal").value.trim();
-  if (!goal) return;
-  if (agentRunning) { // barge-in redirect: interrupt + queue new goal
+const goalQueue = [];
+async function runAgent(fromQueue) {
+  const rawGoal = $("goal").value.trim();
+  if (!rawGoal) return;
+  if (P.isStopCommand(rawGoal)) { pendingGoal = null; goalQueue.length = 0; cancelled = true; log("Stop requested.", "err"); return; }
+  const followUp = P.followUpOf(rawGoal);
+  let goal = followUp || rawGoal;
+  if (agentRunning) {
+    if (fromQueue || followUp) {
+      goalQueue.push(goal);
+      log("＋ Queued follow-up #" + goalQueue.length + ": " + goal);
+      return;
+    }
+    // barge-in redirect: interrupt + hand off immediately
     pendingGoal = goal; cancelled = true;
     log("↪ Redirecting mid-task to: " + goal);
     return;
@@ -526,11 +537,16 @@ async function runAgent() {
     }
     if (cancelled) { log("Stopped by you.", "err"); break; }
   }
-  if (pendingGoal) {
-    const next = pendingGoal; pendingGoal = null; cancelled = false;
-    history = [{ action: { kind: "WAIT" }, screen: "", note: "previous task '" + goal + "' interrupted mid-way; user redirected — pursue the NEW goal from the current screen" }];
+  const queuedNext = !pendingGoal && goalQueue.length ? goalQueue.shift() : null;
+  const next = pendingGoal || queuedNext;
+  if (next) {
+    const wasRedirect = !!pendingGoal;
+    pendingGoal = null; cancelled = false;
+    history = [{ action: { kind: "WAIT" }, screen: "", note: wasRedirect
+      ? "previous task '" + goal + "' interrupted mid-way; user redirected — pursue the NEW goal from the current screen"
+      : "previous task '" + goal + "' finished; queued follow-up — continue from the current screen" }];
     goal = next;
-    log("↪ New task (mid-command redirect): " + next);
+    log(wasRedirect ? "↪ New task (mid-command redirect): " + next : "＋ Running queued follow-up: " + next);
     continue;
   }
   break;
@@ -558,8 +574,9 @@ EXAMPLES.forEach((ex) => {
   $("chips").appendChild(b);
 });
 
-$("go").onclick = runAgent;
-$("stop").onclick = () => { pendingGoal = null; cancelled = true; log("Stop pressed.", "err"); };
+$("go").onclick = () => runAgent(false);
+$("queue").onclick = () => runAgent(true);
+$("stop").onclick = () => { pendingGoal = null; goalQueue.length = 0; cancelled = true; log("Stop pressed.", "err"); };
 $("reset").onclick = () => { driver.reset(); log("Phone reset.", "dim"); };
 $("speak").onclick = () => {
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;

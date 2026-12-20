@@ -524,6 +524,30 @@ class CoreTest {
         assertEquals(1, r.steps.count { it.action.kind == Action.Kind.DONE })
     }
 
+    @Test fun followUpPrefixDetection() {
+        assertEquals("open Settings", RulePlanner.followUpOf("then open Settings"))
+        assertEquals("tap Wi-Fi", RulePlanner.followUpOf("and then tap Wi-Fi"))
+        assertEquals("take a photo", RulePlanner.followUpOf("Also take a photo"))
+        assertEquals("go home", RulePlanner.followUpOf("after that go home"))
+        assertEquals(null, RulePlanner.followUpOf("open Clock"))
+        assertEquals(null, RulePlanner.followUpOf("then"))       // nothing after prefix
+        assertEquals(null, RulePlanner.followUpOf("theater mode")) // word-boundary: "the..." is not "then"
+    }
+
+    @Test fun agentBusQueueIsFifo() {
+        AgentBus.clearQueuedGoals()
+        assertEquals(null, AgentBus.pollQueuedGoal())
+        assertEquals(1, AgentBus.enqueueGoal("open Settings"))
+        assertEquals(2, AgentBus.enqueueGoal("turn on Wi-Fi"))
+        assertEquals(listOf("open Settings", "turn on Wi-Fi"), AgentBus.queuedGoals())
+        assertEquals("open Settings", AgentBus.pollQueuedGoal())
+        assertEquals("turn on Wi-Fi", AgentBus.pollQueuedGoal())
+        assertEquals(null, AgentBus.pollQueuedGoal())
+        AgentBus.enqueueGoal("x")
+        AgentBus.clearQueuedGoals()
+        assertEquals(null, AgentBus.pollQueuedGoal())
+    }
+
     @Test fun engineCancellation() {
         val driver = FakeDriver(listOf(clockScreen()))
         val engine = AgentEngine(driver, listOf(RulePlanner.asPlanner), sleepMs = {})

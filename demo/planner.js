@@ -422,6 +422,15 @@
     });
   }
 
+  // Port of RulePlanner.followUpOf (v0.8): "then/also/next ..." -> stripped goal or null.
+  function followUpOf(goal) {
+    const g = (goal || "").trim();
+    const m = g.match(/^(?:and\s+then|then|also|next|after\s+that|followed\s+by)\s+/i);
+    if (!m) return null;
+    const rest = g.slice(m[0].length).trim();
+    return rest.length >= 2 ? rest : null;
+  }
+
   function isStopCommand(goal) {
     const g = (goal || "").trim().toLowerCase();
     return g === "stop" || g === "cancel" || g === "never mind" || g === "nevermind" || g.startsWith("stop ");
@@ -451,7 +460,7 @@
   const api = {
     labelOf, isSearchBox, findNode, promptText, cleanTarget,
     answerFromScreen, ruleDecide, parseAction, parsePlan, parseFlatObject, resolveIndex,
-    isStopCommand, describe, effectiveSegment,
+    isStopCommand, followUpOf, describe, effectiveSegment,
     SYSTEM_PROMPT:
       "You are the brain of OpenDive, an agent that operates an Android phone. " +
       "You see a text snapshot of the screen: numbered nodes with label, type, and centre coordinates. " +

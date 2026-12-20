@@ -20,6 +20,21 @@ object RulePlanner {
     private val questionRe = Regex("^(what|where|when|who|why|how|which|is|are|do|does|can)\\b", RegexOption.IGNORE_CASE)
     private val segmentSplit = Regex("\\s+(?:and then|then)\\s+|\\s+and\\s+|,\\s+")
 
+    private val followUpRe = Regex("^(?:and\\s+then|then|also|next|after\\s+that|followed\\s+by)\\s+", RegexOption.IGNORE_CASE)
+
+    /**
+     * Queued follow-up detection (v0.8): "then open Settings", "and then
+     * tap Wi-Fi", "also take a photo" -> the stripped goal, meaning
+     * "run this AFTER the current task" instead of interrupting it.
+     * Returns null for ordinary goals.
+     */
+    fun followUpOf(goal: String): String? {
+        val g = goal.trim()
+        val m = followUpRe.find(g) ?: return null
+        val rest = g.substring(m.range.last + 1).trim()
+        return rest.takeIf { it.length >= 2 }
+    }
+
     /** Voice commands that cancel the run, mirroring Skydive's "stop". */
     fun isStopCommand(goal: String): Boolean {
         val g = goal.trim().lowercase()

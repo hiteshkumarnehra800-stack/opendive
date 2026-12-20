@@ -157,6 +157,27 @@ object AgentBus {
      * interrupted task. Null when no redirect is queued.
      */
     @Volatile var pendingGoal: String? = null
+
+    /**
+     * Queued follow-up goals (v0.8): tasks lined up while another runs.
+     * Unlike [pendingGoal] (an urgent redirect), these run AFTER the
+     * current task finishes, in FIFO order, from wherever it ended.
+     */
+    private val queueLock = Object()
+    private val goalQueue = mutableListOf<String>()
+
+    fun enqueueGoal(goal: String): Int = synchronized(queueLock) {
+        goalQueue.add(goal)
+        goalQueue.size
+    }
+
+    fun pollQueuedGoal(): String? = synchronized(queueLock) {
+        if (goalQueue.isEmpty()) null else goalQueue.removeAt(0)
+    }
+
+    fun clearQueuedGoals() = synchronized(queueLock) { goalQueue.clear() }
+
+    fun queuedGoals(): List<String> = synchronized(queueLock) { goalQueue.toList() }
     @Volatile var running: Boolean = false
     @Volatile var status: String = "Idle"
     var logListener: ((String) -> Unit)? = null

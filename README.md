@@ -17,6 +17,11 @@ OpenDive is the free, open-source, phone-first version:
 - **Private by design** — the agent reads the accessibility tree (labels + coordinates), not screenshots shipped to a server. Nothing leaves your devices unless you point it at a cloud endpoint yourself.
 - **Safe** — it refuses to tap payment controls (`Pay`, `Buy now`, `Subscribe`, `Transfer`…), caps steps, detects stuck loops, and the red pearl stop always wins.
 
+### What's new in v0.8 — queued follow-ups
+
+- **Line up tasks while one runs** — tap **＋ Queue** (or speak a command starting with *then / and then / also / next*) and the goal is queued FIFO instead of interrupting: when the current task finishes, the queued follow-up starts automatically from wherever it ended, with a memory note about the completed task. Queue as many as you like; ■ Stop clears the queue too.
+- Urgent **↪ Redirect** (v0.7) still interrupts instantly when you *don't* prefix with "then" — you choose: queue for later, or redirect right now.
+
 ### What's new in v0.7 — text-first like Skydive + mid-command start
 
 - **No images needed** — Skydive runs on the screen's text/UI tree, and so does OpenDive (screenshots remain an optional extra for vision models, off by default). The text snapshot is now **prioritised**: when a screen has more controls than fit the prompt budget, editable/clickable controls win the slots (indices stay exact for index-grounding), decorative nodes are dropped, and the focused field is marked.
