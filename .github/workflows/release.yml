@@ -50,7 +50,7 @@ jobs:
         run: gradle wrapper --gradle-version 8.7 --distribution-type bin
 
       - name: Unit tests
-        timeout-minutes: 10
+        timeout-minutes: 6
         working-directory: android
         run: ./gradlew testDebugUnitTest
 
