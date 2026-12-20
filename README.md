@@ -1,5 +1,12 @@
 # OpenDive — a free, open-source Skydive alternative for phones
 
+[![Latest release](https://img.shields.io/github/v/release/hiteshkumarnehra800-stack/opendive)](https://github.com/hiteshkumarnehra800-stack/opendive/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Android API 26+](https://img.shields.io/badge/Android-API%2026%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com/studio/releases/platforms)
+[![Try the live simulator](https://img.shields.io/badge/▶%20Try%20the%20live%20simulator-demo-7c5cff)](https://hiteshkumarnehra800-stack.github.io/opendive/demo/)
+
+<p align="center"><img src="assets/hero.png" alt="Illustration: a phone screen with a highlighted control and OpenDive's teal pearl cursor arcing toward it" width="720"></p>
+
 **Tell your phone what to do. It does it.**
 
 Speak or type a goal — *“Open Clock and tap Timer”*, *“Search ramen near me”*,
