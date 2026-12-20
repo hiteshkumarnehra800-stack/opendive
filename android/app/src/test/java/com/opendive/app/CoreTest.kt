@@ -291,6 +291,56 @@ class CoreTest {
         assertNull(HttpChatClient.extractDeltaContent("""{"error":{"message":"nope"}}"""))
     }
 
+    @Test fun providerPresetsHaveSaneDefaults() {
+        val ids = Providers.BUILTINS.map { it.id }
+        for (required in listOf("arena", "openai", "anthropic", "google", "openrouter",
+            "groq", "together", "mistral", "deepseek", "xai", "ollama", "custom")) {
+            assertTrue("missing provider preset: $required", required in ids)
+        }
+        // Arena is the first-class, zero-config cloud option.
+        val arena = Providers.byId("arena")
+        assertEquals("https://api.arena.ai/v1", arena.baseUrl)
+        assertEquals("arena-auto", arena.defaultModel)
+        assertEquals(ApiFormat.OPENAI, arena.format)
+        // Anthropic speaks its own Messages wire format, not OpenAI shape.
+        val anthropic = Providers.byId("anthropic")
+        assertEquals(ApiFormat.ANTHROPIC, anthropic.format)
+        assertEquals("https://api.anthropic.com/v1", anthropic.baseUrl)
+        // Local servers need no key; cloud providers do.
+        assertEquals(false, Providers.byId("ollama").requiresKey)
+        assertEquals(true, Providers.byId("deepseek").requiresKey)
+        // Every keyless preset points at a local/LAN address.
+        for (p in Providers.BUILTINS.filter { !it.requiresKey && it.id != "custom" }) {
+            assertTrue("${p.id} should be local", p.baseUrl.contains("127.0.0.1") || p.baseUrl.contains("192.168."))
+        }
+    }
+
+    @Test fun providerLookupFallsBackAndFindsCustoms() {
+        assertEquals("custom", Providers.byId("does-not-exist").id)
+        val mine = ProviderPreset(id = "custom_work", name = "Work endpoint",
+            baseUrl = "https://llm.example.internal/v1", defaultModel = "work-7b")
+        assertEquals(mine, Providers.byId("custom_work", listOf(mine)))
+        // Built-ins still win over a colliding custom id in the lookup list order.
+        assertEquals("arena", Providers.byId("arena", listOf(mine)).id)
+    }
+
+    @Test fun normalizeHandlesProviderShapes() {
+        // Bare host gets /v1 appended; already-rooted URLs pass through.
+        assertEquals("https://api.openai.com/v1", HttpChatClient.normalize("https://api.openai.com"))
+        assertEquals("https://api.openai.com/v1", HttpChatClient.normalize("https://api.openai.com/v1"))
+        assertEquals("https://api.openai.com/v1", HttpChatClient.normalize("https://api.openai.com/v1/"))
+        // Google Gemini's OpenAI-compat root must NOT get /v1 appended.
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+            HttpChatClient.normalize("https://generativelanguage.googleapis.com/v1beta/openai")
+        )
+        // Groq/OpenRouter style roots that already end in /v1 pass through.
+        assertEquals("https://api.groq.com/openai/v1", HttpChatClient.normalize("https://api.groq.com/openai/v1"))
+        assertEquals("https://openrouter.ai/api/v1", HttpChatClient.normalize("https://openrouter.ai/api/v1"))
+        // Trailing slashes on bare hosts are trimmed before appending.
+        assertEquals("http://127.0.0.1:11434/v1", HttpChatClient.normalize("http://127.0.0.1:11434/"))
+    }
+
     @Test fun engineCancellation() {
         val driver = FakeDriver(listOf(clockScreen()))
         val engine = AgentEngine(driver, listOf(RulePlanner.asPlanner), sleepMs = {})

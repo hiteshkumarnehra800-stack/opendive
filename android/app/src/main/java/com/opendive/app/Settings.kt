@@ -2,24 +2,63 @@ package com.opendive.app
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
 
-/** User's model-API settings. Everything stays on the device. */
+/**
+ * Per-provider settings. Each provider (Arena, OpenAI, Anthropic, …,
+ * plus user-saved custom endpoints) keeps its own base URL, model and
+ * API key; the key is stored Keystore-encrypted (see KeystoreCrypto).
+ * The flat `baseUrl` / `model` / `apiKey` accessors always read/write
+ * the *active* provider's slot, so existing UI code keeps working.
+ *
+ * On first run after the multi-provider upgrade, legacy flat values are
+ * migrated into the matching provider's slot (or "custom").
+ */
 class Settings(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("opendive", Context.MODE_PRIVATE)
 
+    init {
+        if (!prefs.contains(KEY_ACTIVE)) {
+            val legacyBase = prefs.getString("base_url", DEFAULT_URL) ?: DEFAULT_URL
+            val legacyModel = prefs.getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
+            val legacyKeyRaw = prefs.getString("api_key", "") ?: ""
+            val matched = Providers.BUILTINS.firstOrNull {
+                HttpChatClient.normalize(it.baseUrl) == HttpChatClient.normalize(legacyBase)
+            }?.id ?: "custom"
+            prefs.edit()
+                .putString(KEY_ACTIVE, matched)
+                .putString(slotKey(matched, "base"), legacyBase)
+                .putString(slotKey(matched, "model"), legacyModel)
+                .putString(slotKey(matched, "key"), legacyKeyRaw)
+                .apply()
+        }
+    }
+
+    var activeProviderId: String
+        get() = prefs.getString(KEY_ACTIVE, "arena") ?: "arena"
+        set(v) = prefs.edit().putString(KEY_ACTIVE, v).apply()
+
+    /** The active provider's preset (built-in or custom). */
+    val activeProvider: ProviderPreset get() = providerById(activeProviderId)
+
+    val activeFormat: ApiFormat get() = activeProvider.format
+
     var baseUrl: String
-        get() = prefs.getString("base_url", DEFAULT_URL) ?: DEFAULT_URL
-        set(v) = prefs.edit().putString("base_url", v).apply()
+        get() = prefs.getString(slotKey(activeProviderId, "base"), null)
+            ?.takeIf { it.isNotBlank() } ?: activeProvider.baseUrl.ifBlank { DEFAULT_URL }
+        set(v) = prefs.edit().putString(slotKey(activeProviderId, "base"), v).apply()
 
     var model: String
-        get() = prefs.getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
-        set(v) = prefs.edit().putString("model", v).apply()
+        get() = prefs.getString(slotKey(activeProviderId, "model"), null)
+            ?.takeIf { it.isNotBlank() } ?: activeProvider.defaultModel.ifBlank { DEFAULT_MODEL }
+        set(v) = prefs.edit().putString(slotKey(activeProviderId, "model"), v).apply()
 
-    /** API key (e.g. Arena.ai). Stored Keystore-encrypted, never plain. */
+    /** API key for the active provider (Keystore-encrypted at rest). */
     var apiKey: String
-        get() = KeystoreCrypto.decrypt(prefs.getString("api_key", "") ?: "")
-        set(v) = prefs.edit().putString("api_key", KeystoreCrypto.encrypt(v)).apply()
+        get() = KeystoreCrypto.decrypt(prefs.getString(slotKey(activeProviderId, "key"), "") ?: "")
+        set(v) = prefs.edit().putString(slotKey(activeProviderId, "key"), KeystoreCrypto.encrypt(v)).apply()
 
     var useModel: Boolean
         get() = prefs.getBoolean("use_model", true)
@@ -34,28 +73,67 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("attach_screenshot", false)
         set(v) = prefs.edit().putBoolean("attach_screenshot", v).apply()
 
+    // ------------------------------------------------------------- providers
+
+    fun providerById(id: String): ProviderPreset =
+        Providers.byId(id, customProviders())
+
+    fun allProviders(): List<ProviderPreset> = Providers.BUILTINS + customProviders()
+
+    fun customProviders(): List<ProviderPreset> {
+        val raw = prefs.getString(KEY_CUSTOMS, "[]") ?: "[]"
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val fmt = try {
+                    ApiFormat.valueOf(o.optString("format", "OPENAI"))
+                } catch (e: Exception) { ApiFormat.OPENAI }
+                ProviderPreset(
+                    id = o.optString("id"),
+                    name = o.optString("name"),
+                    baseUrl = o.optString("baseUrl"),
+                    defaultModel = o.optString("model"),
+                    format = fmt,
+                    requiresKey = o.optBoolean("requiresKey", true),
+                    keyHint = o.optString("note")
+                ).takeIf { it.id.isNotBlank() && it.name.isNotBlank() }
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveCustomProvider(p: ProviderPreset) {
+        storeCustom(customProviders().filter { it.id != p.id } + p)
+    }
+
+    fun deleteCustomProvider(id: String) {
+        storeCustom(customProviders().filter { it.id != id })
+        prefs.edit()
+            .remove(slotKey(id, "base")).remove(slotKey(id, "model")).remove(slotKey(id, "key"))
+            .apply()
+        if (activeProviderId == id) activeProviderId = "arena"
+    }
+
+    private fun storeCustom(list: List<ProviderPreset>) {
+        val arr = JSONArray()
+        list.forEach { p ->
+            arr.put(JSONObject()
+                .put("id", p.id).put("name", p.name).put("baseUrl", p.baseUrl)
+                .put("model", p.defaultModel).put("format", p.format.name)
+                .put("requiresKey", p.requiresKey).put("note", p.keyHint))
+        }
+        prefs.edit().putString(KEY_CUSTOMS, arr.toString()).apply()
+    }
+
+    private fun slotKey(providerId: String, kind: String) = "prov_${providerId}_$kind"
+
     companion object {
-        // Default: Ollama's OpenAI-compatible endpoint on the same machine.
-        // On a phone, point this at your PC's LAN IP or at llama.cpp in Termux.
         const val DEFAULT_URL = "http://127.0.0.1:11434/v1"
         const val DEFAULT_MODEL = "qwen2.5:3b"
-
-        data class Preset(val name: String, val url: String, val model: String, val hint: String)
-
-        val PRESETS = listOf(
-            Preset("Arena.ai API", "https://api.arena.ai/v1", "arena-auto",
-                "Cloud models via your Arena key: create one at platform.arena.ai/dashboard/keys, paste it in the API key field above, then Test API / Find models. arena-auto = smart router (docs/ARENA_API.md)."),
-            Preset("Ollama on PC", "http://192.168.1.5:11434/v1", "qwen2.5:3b",
-                "Run on your computer: ollama pull qwen2.5:3b && ollama serve. Replace 192.168.1.5 with your PC's IP."),
-            Preset("llama.cpp on this phone", "http://127.0.0.1:8080/v1", "qwen2.5-1.5b-instruct",
-                "On-phone, no PC: run llama-server in Termux (see docs/MODELS.md)."),
-            Preset("LM Studio on PC", "http://192.168.1.5:1234/v1", "local-model",
-                "Start LM Studio's local server, pick a small GGUF model."),
-            Preset("OpenDive server", "http://192.168.1.5:8765/v1", "qwen2.5:3b",
-                "python3 server/opendive_server.py on your PC — proxies Ollama/llama.cpp for you."),
-            Preset("No model (rules only)", "", "",
-                "Untick 'Use model'. Common commands still work fully offline, free.")
-        )
+        private const val KEY_ACTIVE = "active_provider"
+        private const val KEY_CUSTOMS = "custom_providers"
     }
 }
 

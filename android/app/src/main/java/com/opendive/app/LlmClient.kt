@@ -27,8 +27,20 @@ class HttpChatClient(
     private val baseUrl: String,
     private val model: String,
     private val apiKey: String = "",
+    private val format: ApiFormat = ApiFormat.OPENAI,
     private val timeoutMs: Int = 60_000
 ) : ChatClient {
+
+    /** Authorization header(s) for this provider's format. */
+    private fun HttpURLConnection.applyAuth() {
+        if (apiKey.isBlank()) return
+        if (format == ApiFormat.ANTHROPIC) {
+            setRequestProperty("x-api-key", apiKey)
+            setRequestProperty("anthropic-version", "2023-06-28")
+        } else {
+            setRequestProperty("Authorization", "Bearer $apiKey")
+        }
+    }
 
     @Volatile
     var lastError: String? = null
@@ -40,6 +52,7 @@ class HttpChatClient(
         requestChat(system, user, imageBase64Jpeg)
 
     private fun requestChat(system: String, user: String, imageBase64: String?): String? {
+        if (format == ApiFormat.ANTHROPIC) return requestAnthropic(system, user, imageBase64)
         lastError = null
         return try {
             val url = URL(normalize(baseUrl) + "/chat/completions")
@@ -49,7 +62,7 @@ class HttpChatClient(
                 readTimeout = timeoutMs
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
-                if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer $apiKey")
+                applyAuth()
             }
             // Vision payload (OpenAI format): text + image_url parts.
             val userContent: Any = if (imageBase64.isNullOrBlank()) user else JSONArray()
@@ -113,12 +126,58 @@ class HttpChatClient(
         }
     }
 
+    /** Anthropic Messages API: different wire shape (system field, content blocks, x-api-key). */
+    private fun requestAnthropic(system: String, user: String, imageBase64: String?): String? {
+        lastError = null
+        return try {
+            val url = URL(normalize(baseUrl).trimEnd('/') + "/messages")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                applyAuth()
+            }
+            val content: Any = if (imageBase64.isNullOrBlank()) user else JSONArray()
+                .put(JSONObject().put("type", "image").put("source", JSONObject()
+                    .put("type", "base64").put("media_type", "image/jpeg").put("data", imageBase64)))
+                .put(JSONObject().put("type", "text").put("text", user))
+            val body = JSONObject()
+                .put("model", model)
+                .put("max_tokens", 220)
+                .put("system", system)
+                .put("messages", JSONArray()
+                    .put(JSONObject().put("role", "user").put("content", content)))
+            OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) {
+                lastError = describeError(code, text, conn)
+                null
+            } else {
+                val blocks = JSONObject(text).optJSONArray("content")
+                val sb = StringBuilder()
+                if (blocks != null) for (i in 0 until blocks.length()) {
+                    val b = blocks.optJSONObject(i)
+                    if (b?.optString("type") == "text") sb.append(b.optString("text"))
+                }
+                sb.toString().takeIf { it.isNotBlank() }
+                    ?: run { lastError = "empty response from $baseUrl"; null }
+            }
+        } catch (e: Exception) {
+            lastError = "could not reach $baseUrl (${e.message})"
+            null
+        }
+    }
+
     /** Quick reachability + model check for the "Test API" button. */
     fun ping(): String = try {
         val url = URL(normalize(baseUrl) + "/models")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 8_000; readTimeout = 8_000
-            if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer $apiKey")
+            applyAuth()
         }
         val code = conn.responseCode
         val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
@@ -139,7 +198,7 @@ class HttpChatClient(
             val url = URL(normalize(baseUrl) + "/models")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 10_000; readTimeout = 15_000
-                if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer $apiKey")
+                applyAuth()
             }
             val code = conn.responseCode
             val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
@@ -182,6 +241,7 @@ class HttpChatClient(
                 u = (if (isPublicHost(u)) "https://" else "http://") + u
             }
             if (u.endsWith("/v1")) return u
+            if (u.endsWith("/v1beta/openai")) return u // Google Gemini OpenAI-compat root
             return "$u/v1"
         }
 

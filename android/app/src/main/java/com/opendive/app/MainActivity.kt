@@ -41,6 +41,8 @@ class MainActivity : Activity() {
     private lateinit var goButton: Button
     private lateinit var stopButton: Button
     private var recognizer: SpeechRecognizer? = null
+    private val providerButtons = mutableListOf<Pair<Button, ProviderPreset>>()
+    private var saveCustomBtn: View? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -103,18 +105,26 @@ class MainActivity : Activity() {
         }
         root.addView(attachCheck)
 
-        root.addView(TextView(this).apply { text = "Presets:"; textSize = 13f })
-        for (p in Settings.PRESETS) {
-            root.addView(Button(this).apply {
-                text = "${p.name} — ${p.url.ifBlank { "API off" }}"
-                setOnClickListener {
-                    if (p.url.isNotBlank()) {
-                        urlInput.setText(p.url); modelInput.setText(p.model); useModelCheck.isChecked = true
-                    } else useModelCheck.isChecked = false
-                    appendLog("Preset: ${p.name}. ${p.hint}")
-                }
-            })
+        root.addView(TextView(this).apply {
+            text = "Provider — tap to load its saved base URL / model / key:"; textSize = 13f
+        })
+        for (p in settings.allProviders()) {
+            val btn = Button(this).apply {
+                setOnClickListener { selectProvider(p) }
+            }
+            providerButtons.add(btn to p)
+            root.addView(btn)
         }
+        refreshProviderButtons()
+        saveCustomBtn = Button(this).apply {
+            text = "＋ Save current fields as custom provider…"
+            setOnClickListener { saveCustomDialog() }
+        }
+        root.addView(saveCustomBtn)
+        root.addView(Button(this).apply {
+            text = "🗑 Remove a custom provider…"
+            setOnClickListener { deleteCustomDialog() }
+        })
         root.addView(Button(this).apply {
             text = "Test API connection"
             setOnClickListener { testApi() }
@@ -282,9 +292,91 @@ class MainActivity : Activity() {
         saveSettings()
         appendLog("Testing ${settings.baseUrl} …")
         Thread {
-            val result = HttpChatClient(settings.baseUrl, settings.model, settings.apiKey).ping()
+            val result = HttpChatClient(settings.baseUrl, settings.model, settings.apiKey, settings.activeFormat).ping()
             runOnUiThread { appendLog(result); refreshStatus() }
         }.start()
+    }
+
+    private fun refreshProviderButtons() {
+        for ((btn, p) in providerButtons) {
+            val marker = if (p.id == settings.activeProviderId) "● " else "○ "
+            btn.text = marker + p.name + " — " + p.baseUrl.ifBlank { "(custom values below)" }
+        }
+    }
+
+    private fun reloadProviderFields() {
+        urlInput.setText(settings.baseUrl)
+        modelInput.setText(settings.model)
+        keyInput.setText(settings.apiKey)
+        refreshProviderButtons()
+        refreshStatus()
+    }
+
+    /** Switches the active provider, preserving the previous one's edits. */
+    private fun selectProvider(p: ProviderPreset) {
+        saveSettings() // persist current fields into the outgoing provider's slot
+        settings.activeProviderId = p.id
+        reloadProviderFields()
+        useModelCheck.isChecked = true
+        appendLog("Provider: ${p.name} (${p.format}). ${p.keyHint} ${p.note}".trim())
+    }
+
+    private fun saveCustomDialog() {
+        val input = EditText(this).apply { hint = "Name e.g. My PC Ollama / Work OpenAI" }
+        AlertDialog.Builder(this)
+            .setTitle("Save current fields as custom provider")
+            .setMessage("Saves the Base URL, Model and API key currently typed, under this name. Format: OpenAI-compatible (Anthropic has its own preset).")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isBlank()) { appendLog("Custom provider needs a name."); return@setPositiveButton }
+                saveSettings()
+                val id = "custom_" + name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_') +
+                    "_" + System.currentTimeMillis().toString(36)
+                val preset = ProviderPreset(
+                    id = id, name = name,
+                    baseUrl = urlInput.text.toString().trim(),
+                    defaultModel = modelInput.text.toString().trim(),
+                    format = ApiFormat.OPENAI,
+                    requiresKey = keyInput.text.toString().isNotBlank(),
+                    keyHint = "Custom endpoint saved from the fields above."
+                )
+                settings.saveCustomProvider(preset)
+                settings.activeProviderId = id
+                saveSettings() // persist fields into the new custom slot
+                val btn = Button(this).apply { setOnClickListener { selectProvider(preset) } }
+                providerButtons.add(btn to preset)
+                // Insert before the Save/Remove buttons (last two children of root).
+                rootLayout.addView(btn, rootLayout.indexOfChild(saveCustomBtn))
+                refreshProviderButtons()
+                appendLog("Saved custom provider: $name")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun deleteCustomDialog() {
+        val customs = settings.customProviders()
+        if (customs.isEmpty()) { appendLog("No custom providers saved yet."); return }
+        AlertDialog.Builder(this)
+            .setTitle("Remove custom provider")
+            .setItems(customs.map { it.name }.toTypedArray()) { _, which ->
+                val victim = customs[which]
+                settings.deleteCustomProvider(victim.id)
+                providerButtons.removeAll { it.second.id == victim.id }
+                providerButtons.forEach { (btn, _) -> rootLayout.removeView(btn) }
+                // Rebuild provider buttons cleanly.
+                providerButtons.clear()
+                for (p in settings.allProviders()) {
+                    val btn = Button(this).apply { setOnClickListener { selectProvider(p) } }
+                    providerButtons.add(btn to p)
+                    rootLayout.addView(btn, rootLayout.indexOfChild(saveCustomBtn))
+                }
+                reloadProviderFields()
+                appendLog("Removed custom provider: ${victim.name}")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /** Lists models the configured API (e.g. Arena) offers for this key. */
@@ -292,7 +384,7 @@ class MainActivity : Activity() {
         saveSettings()
         appendLog("Asking ${settings.baseUrl} for its model list…")
         Thread {
-            val result = HttpChatClient(settings.baseUrl, settings.model, settings.apiKey).listModels()
+            val result = HttpChatClient(settings.baseUrl, settings.model, settings.apiKey, settings.activeFormat).listModels()
             runOnUiThread {
                 if (result.ids.isEmpty()) {
                     appendLog("No models returned." + (result.error?.let { " $it" } ?: ""))
@@ -327,7 +419,7 @@ class MainActivity : Activity() {
         }
         val planners = mutableListOf<Planner>(RulePlanner.asPlanner)
         if (settings.useModel) {
-            planners.add(ModelPlanner(HttpChatClient(settings.baseUrl, settings.model, settings.apiKey)) { line ->
+            planners.add(ModelPlanner(HttpChatClient(settings.baseUrl, settings.model, settings.apiKey, settings.activeFormat)) { line ->
                 runOnUiThread { appendLog(line) }
             })
         }
