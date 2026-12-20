@@ -152,22 +152,6 @@ class OverlayService : Service() {
             textSize = 14f
             maxLines = 2
         }
-        fun panelButton(label: String, bg: Int, click: () -> Unit): TextView =
-            TextView(this).apply {
-                text = label
-                textSize = 13f
-                gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
-                background = GradientDrawable().apply {
-                    cornerRadius = 18f
-                    setColor(bg)
-                }
-                setPadding(10, 12, 10, 12)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = (4 * resources.displayMetrics.density).toInt()
-                }
-                setOnClickListener { click() }
-            }
         pauseBtn = panelButton("⏸ Pause", Color.rgb(80, 76, 110)) { togglePause() }
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -319,6 +303,23 @@ class OverlayService : Service() {
         refreshQueueChip()
         statusText?.text = "OpenDive ready"
     }
+
+    private fun panelButton(label: String, bg: Int, click: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                cornerRadius = 18f
+                setColor(bg)
+            }
+            setPadding(10, 12, 10, 12)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = (4 * resources.displayMetrics.density).toInt()
+            }
+            setOnClickListener { click() }
+        }
 
     private fun setPanelOpen(open: Boolean) {
         val p = panel ?: return
