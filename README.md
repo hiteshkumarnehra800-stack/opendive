@@ -17,6 +17,16 @@ OpenDive is the free, open-source, phone-first version:
 - **Private by design** — the agent reads the accessibility tree (labels + coordinates), not screenshots shipped to a server. Nothing leaves your devices unless you point it at a cloud endpoint yourself.
 - **Safe** — it refuses to tap payment controls (`Pay`, `Buy now`, `Subscribe`, `Transfer`…), caps steps, detects stuck loops, and the red pearl stop always wins.
 
+### What's new in v1.0 — inspired by Freedive (open-source Skydive alternative)
+
+v1.0 borrows the best ideas from [**Freedive**](https://github.com/LarryWg/freedive) (MIT) — its floating "Pip" buddy UX — reimplemented in OpenDive's own code:
+
+- **Tap the pearl anywhere → command panel** — a floating panel over any app with Go / Queue / Pause / Stop, so you can command OpenDive without opening it (previously the pearl tap only toggled the status text).
+- **⏸ Pause / ▶ Resume** — freeze the agent between steps from the pearl panel while you check the screen; resume re-reads the current screen before continuing.
+- **Answer card** — finished tasks surface their answer on a green card over any app (tap to dismiss, auto-hides after 12s); the whole overlay is draggable by the pearl.
+- **Keep listening 🎧** — optional hands-free session: after each task the mic reopens for the next spoken goal; ■ Stop ends it. Off by default.
+- **Quick Settings tile** — add the OpenDive tile to your shade for one-tap access; it glows while a task runs.
+
 ### What's new in v0.9 — pearl queue chip
 
 - **See your task line-up at a glance** — a chip under the floating pearl shows queued follow-ups (`+2 queued · next: take a selfie`) and updates live on enqueue/dequeue/clear, even while OpenDive works inside other apps.
