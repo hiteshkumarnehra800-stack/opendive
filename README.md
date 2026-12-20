@@ -17,6 +17,13 @@ OpenDive is the free, open-source, phone-first version:
 - **Private by design** — the agent reads the accessibility tree (labels + coordinates), not screenshots shipped to a server. Nothing leaves your devices unless you point it at a cloud endpoint yourself.
 - **Safe** — it refuses to tap payment controls (`Pay`, `Buy now`, `Subscribe`, `Transfer`…), caps steps, detects stuck loops, and the red pearl stop always wins.
 
+### What's new in v0.6 — smoother & faster
+
+- **Buttery pearl cursor** — the glide now uses ease-in-out cubic motion with distance-scaled duration (85–230ms: short hops are instant, long glides stay graceful) plus a small arrival pulse, replacing the fixed-duration linear slide.
+- **Tap-on-arrival sync** — the executor waits for the pearl's *actual* arrival signal instead of a fixed 110ms sleep, so taps land exactly as the cursor settles: visually in sync, and faster on short hops.
+- **Faster screen settle** — check-first adaptive polling (the screen often changed already by the time the tap returns), stability window 150→110ms, no-change exit 300→220ms. A typical screen-changing tap now costs ~120–190ms of waiting instead of 200ms+.
+- **No more fixed search sleep** — type-and-search polls for the Search button (~50ms typical) instead of always sleeping 350ms; swipes follow a gentle arc in 240ms.
+
 ### What's new in v0.5 — plan protocol (better than Skydive)
 
 - **Plan replies, not single taps** — the model returns one plan object (`think` → up to 4 predictable `actions` → `expect`) executed back-to-back from a single round-trip, so a typical "tap Timer → type 05:00 → tap Start" costs **one** model call instead of three. Fewer calls = less waiting, and old single-action replies still work.

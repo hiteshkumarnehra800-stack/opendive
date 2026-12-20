@@ -38,9 +38,9 @@ class AgentEngine(
     private val log: (String) -> Unit = {},
     private val sleepMs: (Long) -> Unit = { Thread.sleep(it) },
     /** Screen-settle polling (adaptive, replaces fixed post-action sleeps). */
-    private val pollMs: Long = 50,
-    private val stableMs: Long = 150,
-    private val noChangeMs: Long = 300,
+    private val pollMs: Long = 40,
+    private val stableMs: Long = 110,
+    private val noChangeMs: Long = 220,
     private val maxWaitMs: Long = 1200,
     private val openMaxWaitMs: Long = 2500
 ) {
@@ -211,22 +211,25 @@ class AgentEngine(
         var waited = 0L
         var stableFor = 0L
         var changed = false
-        var lastSig = prevSig
+        var sigNow = prevSig
         val cap = minOf(maxWait, maxWaitMs.coerceAtLeast(maxWait)) // honour caller's cap
-        while (waited < cap) {
+        // v0.6 check-first polling: the screen may already have changed by
+        // the time perform() returns — credit that instead of sleeping first.
+        while (true) {
             if (isCancelled()) return
-            sleepMs(pollMs)
-            waited += pollMs
             val sig = try { driver.snapshot().signature() } catch (e: Exception) { return }
-            if (sig != lastSig) {
+            if (sig != sigNow) {
                 changed = true
-                lastSig = sig
+                sigNow = sig
                 stableFor = 0
-            } else {
+            } else if (changed) {
                 stableFor += pollMs
             }
             if (changed && stableFor >= stableMs) return
             if (!changed && waited >= noChangeMs.coerceAtMost(cap)) return
+            if (waited >= cap) return
+            sleepMs(pollMs)
+            waited += pollMs
         }
     }
 }

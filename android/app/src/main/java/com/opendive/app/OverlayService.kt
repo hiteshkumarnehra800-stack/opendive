@@ -1,5 +1,8 @@
 package com.opendive.app
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Service
 import android.content.Intent
 import android.graphics.Color
@@ -11,8 +14,35 @@ import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.view.animation.LinearInterpolator
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.pow
+
+/**
+ * Pure cursor-motion math (v0.6 smoothness): ease-in-out cubic glide with
+ * distance-scaled duration — short hops feel instant, long glides stay
+ * graceful instead of teleporting. Unit-tested on a plain JVM.
+ */
+object CursorMotion {
+    fun easeInOutCubic(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        return if (x < 0.5f) 4f * x * x * x
+        else 1f - (-2f * x + 2f).pow(3) / 2f
+    }
+
+    fun easedPoint(x0: Float, y0: Float, x1: Float, y1: Float, t: Float): Pair<Float, Float> {
+        val e = easeInOutCubic(t)
+        return (x0 + (x1 - x0) * e) to (y0 + (y1 - y0) * e)
+    }
+
+    /** Glide time grows with distance (sub-linear), clamped 85..230ms. */
+    fun durationMs(fromX: Float, fromY: Float, toX: Float, toY: Float): Long {
+        val dist = hypot((toX - fromX).toDouble(), (toY - fromY).toDouble())
+        return (70.0 + dist * 0.13).toLong().coerceIn(85, 230)
+    }
+}
 
 /**
  * Floating "pearl" like Skydive's cursor buddy: shows agent status while
@@ -27,6 +57,7 @@ class OverlayService : Service() {
     private var params: WindowManager.LayoutParams? = null
     private var cursorRoot: FrameLayout? = null
     private var cursorDot: TextView? = null
+    private var cursorAnimator: ValueAnimator? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -126,11 +157,37 @@ class OverlayService : Service() {
         try { wm?.addView(cursorRoot, cursorParams) } catch (e: Exception) { /* cursor is decorative */ }
         AgentBus.cursorListener = { xPx, yPx ->
             cursorDot?.post {
-                cursorDot?.animate()
-                    ?.translationX(xPx - dotSize / 2f)
-                    ?.translationY(yPx - dotSize / 2f)
-                    ?.setDuration(200)
-                    ?.start()
+                val dot = cursorDot
+                if (dot != null) {
+                val tx = xPx - dotSize / 2f
+                val ty = yPx - dotSize / 2f
+                val sx = dot.translationX
+                val sy = dot.translationY
+                cursorAnimator?.cancel()
+                val anim = ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = CursorMotion.durationMs(sx, sy, tx, ty)
+                    interpolator = LinearInterpolator() // easing applied in easedPoint
+                    addUpdateListener { va ->
+                        val (x, y) = CursorMotion.easedPoint(sx, sy, tx, ty, va.animatedValue as Float)
+                        dot.translationX = x
+                        dot.translationY = y
+                    }
+                    addListener(object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(a: Animator) {
+                            // Small arrival pulse, then unblock the waiting tap.
+                            dot.animate().scaleX(1.3f).scaleY(1.3f).setDuration(70)
+                                .withEndAction { dot.animate().scaleX(1f).scaleY(1f).setDuration(110).start() }
+                                .start()
+                            AgentBus.notifyCursorArrived()
+                        }
+                        override fun onAnimationCancel(a: Animator) {
+                            AgentBus.notifyCursorArrived() // superseded glide: don't leave the tap waiting
+                        }
+                    })
+                }
+                cursorAnimator = anim
+                anim.start()
+                }
             }
         }
 
@@ -159,8 +216,10 @@ class OverlayService : Service() {
     override fun onDestroy() {
         try { wm?.removeView(root) } catch (e: Exception) { /* already gone */ }
         try { wm?.removeView(cursorRoot) } catch (e: Exception) { /* already gone */ }
+        cursorAnimator?.cancel()
         AgentBus.statusListener = null
         AgentBus.cursorListener = null
+        AgentBus.cursorArrivedListener = null
         super.onDestroy()
     }
 

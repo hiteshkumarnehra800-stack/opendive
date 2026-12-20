@@ -23,7 +23,7 @@
   .node.app{cursor:pointer}
   .node.app .ico{width:58px;height:58px;border-radius:16px;background:linear-gradient(145deg,#3a3480,#241f52);display:flex;align-items:center;justify-content:center;font-size:26px;margin:0 auto 4px;border:1px solid var(--line)}
   .node.hit{outline:3px solid #ffd166;outline-offset:2px}
-  #pearl{position:absolute;width:26px;height:26px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#d9d2ff,#7c5cff 65%);transform:translate(-50%,-50%);transition:left .18s cubic-bezier(.3,1.4,.5,1),top .18s cubic-bezier(.3,1.4,.5,1);z-index:6;box-shadow:0 0 0 4px rgba(124,92,255,.25);pointer-events:none}
+  #pearl{position:absolute;width:26px;height:26px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#d9d2ff,#7c5cff 65%);transform:translate(-50%,-50%);transition:left .15s cubic-bezier(.45,0,.25,1),top .15s cubic-bezier(.45,0,.25,1);z-index:6;box-shadow:0 0 0 4px rgba(124,92,255,.25);pointer-events:none}
   #pearl.pulse{animation:pulse .45s ease}
   @keyframes pulse{0%{box-shadow:0 0 0 4px rgba(255,209,102,.9)}100%{box-shadow:0 0 0 22px rgba(255,209,102,0)}}
   .statusbar{position:absolute;top:0;left:0;right:0;height:36px;display:flex;justify-content:space-between;align-items:center;padding:0 18px;font-size:12px;color:var(--dim);z-index:4}
@@ -352,13 +352,21 @@ function render() {
 function movePearl(x, y, pulse) {
   return new Promise((res) => {
     const pearl = $("pearl");
+    // v0.6: distance-scaled glide (short hops snappy, long ones graceful)
+    const rect = pearl.getBoundingClientRect();
+    const screen = $("screen").getBoundingClientRect();
+    const sx = rect.left + rect.width / 2, sy = rect.top + rect.height / 2;
+    const tx = screen.left + x / 1080 * screen.width, ty = screen.top + y / 1920 * screen.height;
+    const dist = Math.hypot(tx - sx, ty - sy) * (1080 / Math.max(1, screen.width));
+    const dur = Math.max(85, Math.min(230, Math.round(70 + dist * 0.13)));
+    pearl.style.transition = "left " + dur + "ms cubic-bezier(.45,0,.25,1), top " + dur + "ms cubic-bezier(.45,0,.25,1)";
     pearl.style.left = (x / 1080 * 100) + "%";
     pearl.style.top = (y / 1920 * 100) + "%";
     if (pulse) {
       pearl.classList.remove("pulse"); void pearl.offsetWidth;
       pearl.classList.add("pulse");
     }
-    setTimeout(res, 200);
+    setTimeout(res, dur);
   });
 }
 
@@ -487,7 +495,7 @@ async function runAgent() {
         continue;
       }
       await driver.perform(action);
-      await sleep(action.kind === "TYPE_AND_SEARCH" ? 200 : 80);
+      await sleep(action.kind === "TYPE_AND_SEARCH" ? 120 : 45);
       render();
     }
     if (stopAll || doneAll) break;
