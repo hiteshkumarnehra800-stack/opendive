@@ -36,9 +36,9 @@ class ModelPlanner(
         val user = buildString {
             append("GOAL: ").append(goal).append("\n\n")
             val memory = buildMemory(history)
-            if (memory.isNotBlank()) append("MEMORY:\\n").append(memory).append("\\n\\n")
-            append("CURRENT SCREEN:\\n").append(snap.toPromptText())
-            append("\\nReply with ONE plan JSON object only.")
+            if (memory.isNotBlank()) append("MEMORY:\n").append(memory).append("\n\n")
+            append("CURRENT SCREEN:\n").append(snap.toPromptText())
+            append("\nReply with ONE plan JSON object only.")
         }
         val raw = (if (snap.hasImage) client.completeWithImage(SYSTEM_PROMPT, user, snap.imageBase64)
                    else client.complete(SYSTEM_PROMPT, user)) ?: run {
@@ -84,18 +84,18 @@ class ModelPlanner(
             if (history.isEmpty()) return ""
             val sb = StringBuilder()
             val visits = history.map { it.screenPackage }.filter { it.isNotBlank() }.distinct()
-            if (visits.isNotEmpty()) sb.append("apps visited: ").append(visits.joinToString(" -> ")).append("\\n")
+            if (visits.isNotEmpty()) sb.append("apps visited: ").append(visits.joinToString(" -> ")).append("\n")
             history.takeLast(8).forEach { st ->
                 sb.append("- ").append(st.action.describe())
                 if (st.note.isNotBlank()) sb.append("  [").append(st.note).append(']')
-                sb.append("\\n")
+                sb.append("\n")
             }
             val failed = history.mapNotNull { st ->
                 if (st.note.contains("not seen") || st.note.contains("backed out")) st.note else null
             }
             if (failed.isNotEmpty()) {
-                sb.append("warnings (do not repeat these):\\n")
-                failed.takeLast(3).forEach { sb.append("- ").append(it).append("\\n") }
+                sb.append("warnings (do not repeat these):\n")
+                failed.takeLast(3).forEach { sb.append("- ").append(it).append("\n") }
             }
             return sb.toString().trim()
         }
@@ -103,30 +103,30 @@ class ModelPlanner(
         const val SYSTEM_PROMPT =
             "You are the brain of OpenDive, an agent that operates an Android phone. " +
             "You see a text snapshot: numbered nodes with label, type and centre coordinates. " +
-            "Reply with ONE plan JSON object, no prose, no markdown:\\n" +
-            "{\\"think\\":\\"<one short sentence: what you see and what you'll do>\\"," +
-            "\\"expect\\":\\"<label that should be visible AFTER your actions>\\"," +
-            "\\"actions\\":[{...},{...}]}\\n" +
-            "Each action is one of:\\n" +
-            "{\\"action\\":\\"tap\\",\\"index\\":<node number>}  (PREFERRED grounding)\\n" +
-            "{\\"action\\":\\"tap\\",\\"target\\":\\"<exact visible label>\\"}\\n" +
-            "{\\"action\\":\\"tap_xy\\",\\"x\\":<int>,\\"y\\":<int>}\\n" +
-            "{\\"action\\":\\"long_press\\",\\"index\\":<node number>}\\n" +
-            "{\\"action\\":\\"type\\",\\"text\\":\\"<text into the focused box>\\"}\\n" +
-            "{\\"action\\":\\"type_and_search\\",\\"text\\":\\"<query>\\"}\\n" +
-            "{\\"action\\":\\"open_app\\",\\"app\\":\\"<app name>\\"}\\n" +
-            "{\\"action\\":\\"scroll\\",\\"direction\\":\\"up\\"|\\"down\\"}\\n" +
-            "{\\"action\\":\\"wait_for\\",\\"text\\":\\"<label to wait until visible>\\"}\\n" +
-            "{\\"action\\":\\"back\\"} {\\"action\\":\\"home\\"} {\\"action\\":\\"expand_quick_settings\\"}\\n" +
-            "{\\"action\\":\\"done\\",\\"answer\\":\\"<one-line answer>\\"} " +
-            "{\\"action\\":\\"stop\\",\\"reason\\":\\"<why>\\"}\\n" +
+            "Reply with ONE plan JSON object, no prose, no markdown:\n" +
+            "{\"think\":\"<one short sentence: what you see and what you'll do>\"," +
+            "\"expect\":\"<label that should be visible AFTER your actions>\"," +
+            "\"actions\":[{...},{...}]}\n" +
+            "Each action is one of:\n" +
+            "{\"action\":\"tap\",\"index\":<node number>}  (PREFERRED grounding)\n" +
+            "{\"action\":\"tap\",\"target\":\"<exact visible label>\"}\n" +
+            "{\"action\":\"tap_xy\",\"x\":<int>,\"y\":<int>}\n" +
+            "{\"action\":\"long_press\",\"index\":<node number>}\n" +
+            "{\"action\":\"type\",\"text\":\"<text into the focused box>\"}\n" +
+            "{\"action\":\"type_and_search\",\"text\":\"<query>\"}\n" +
+            "{\"action\":\"open_app\",\"app\":\"<app name>\"}\n" +
+            "{\"action\":\"scroll\",\"direction\":\"up\"|\"down\"}\n" +
+            "{\"action\":\"wait_for\",\"text\":\"<label to wait until visible>\"}\n" +
+            "{\"action\":\"back\"} {\"action\":\"home\"} {\"action\":\"expand_quick_settings\"}\n" +
+            "{\"action\":\"done\",\"answer\":\"<one-line answer>\"} " +
+            "{\"action\":\"stop\",\"reason\":\"<why>\"}\n" +
             "Rules: 1-4 actions per plan, only ones whose effect you can predict from THIS screen " +
             "(e.g. tap a tab, then type into the box it opens). Prefer index taps over labels. " +
             "Never invent labels that are not visible. Never tap pay/buy/subscribe/transfer/send-money controls. " +
             "Set expect to a label your actions should reveal — OpenDive verifies it and tells you if it misses. " +
             "If MEMORY warns of a failed expectation, choose a different approach instead of repeating it. " +
             "If the control is not visible, scroll or wait_for instead of guessing. " +
-            "If the goal is already achieved on this screen, reply done.\\n" +
-            "Legacy single-action replies ({\\"action\\":\\"tap\\",...} with no actions array) are also accepted."
+            "If the goal is already achieved on this screen, reply done.\n" +
+            "Legacy single-action replies ({\"action\":\"tap\",...} with no actions array) are also accepted."
     }
 }
