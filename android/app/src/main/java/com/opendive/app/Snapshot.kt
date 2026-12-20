@@ -149,5 +149,4 @@ data class ScreenSnapshot(
         if (hasImage) sb.append("[screenshot attached as an optional extra — the numbered text above is the primary signal]\n")
         return sb.toString()
     }
-    }
 }
